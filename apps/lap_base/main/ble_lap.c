@@ -1,0 +1,407 @@
+/* lap_base - BLE GATT server for phone connections.
+ *
+ * Service UUID: 00001001-0000-1000-8000-00805f9b34fb
+ * Characteristics:
+ *   0x1002 (Device Info)   READ    - version, lap count, car count
+ *   0x1003 (Lap Data)      NOTIFY  - push lap events to phone
+ *   0x1004 (Lap Control)   WRITE   - reset laps, clear storage
+ */
+
+#include "ble_lap.h"
+#include "lap_store.h"
+
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <esp_log.h>
+#include <esp_err.h>
+#include <esp_app_desc.h>
+#include <cJSON.h>
+#include <nimble/nimble_port.h>
+#include <host/ble_hs.h>
+#include <host/ble_hs_adv.h>
+#include <host/ble_uuid.h>
+#include <host/ble_gatt.h>
+#include <host/ble_gap.h>
+#include <services/gap/ble_svc_gap.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+static const char *TAG = "BLE_LAP";
+
+/* LAP service UUID: 00001001-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_svc_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x01, 0x10, 0x00, 0x00);
+
+/* Device Info characteristic: 00001002-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_chr_info_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x02, 0x10, 0x00, 0x00);
+
+/* Lap Data characteristic: 00001003-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_chr_data_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x03, 0x10, 0x00, 0x00);
+
+/* Lap Control characteristic: 00001004-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_chr_ctrl_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x04, 0x10, 0x00, 0x00);
+
+static uint16_t s_chr_info_handle;
+static uint16_t s_chr_data_handle;
+static uint16_t s_chr_ctrl_handle;
+
+static bool s_ble_running = false;
+static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+
+typedef struct {
+    uint16_t conn;
+    uint16_t attr;
+    char    *json;
+} ble_reply_t;
+
+static QueueHandle_t s_reply_queue;
+
+static char *dup_str(const char *s)
+{
+    size_t n = strlen(s) + 1;
+    char *p = malloc(n);
+    if (p) memcpy(p, s, n);
+    return p;
+}
+
+static void reply_task(void *arg)
+{
+    (void)arg;
+    ble_reply_t r;
+    while (1) {
+        if (xQueueReceive(s_reply_queue, &r, portMAX_DELAY) != pdTRUE) continue;
+        vTaskDelay(pdMS_TO_TICKS(10));
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(r.json, strlen(r.json));
+        if (om) {
+            ble_gatts_notify_custom(r.conn, r.attr, om);
+        }
+        free(r.json);
+    }
+}
+
+static void notify_json(uint16_t conn_handle, uint16_t attr_handle, const char *json)
+{
+    if (s_reply_queue == NULL) return;
+    ble_reply_t r = {
+        .conn = conn_handle,
+        .attr = attr_handle,
+        .json = dup_str(json),
+    };
+    if (r.json == NULL) return;
+    if (xQueueSend(s_reply_queue, &r, 0) != pdTRUE) {
+        free(r.json);
+    }
+}
+
+/* GATT access callback */
+static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
+                         struct ble_gatt_access_ctxt *ctxt, void *arg)
+{
+    uintptr_t chr_id = (uintptr_t)arg;
+    int rc;
+
+    switch (ctxt->op) {
+    case BLE_GATT_ACCESS_OP_READ_CHR:
+        if (chr_id == 2) { /* DEVICE_INFO */
+            const esp_app_desc_t *desc = esp_app_get_description();
+            const lap_store_t *store = lap_store_get_all();
+            cJSON *r = cJSON_CreateObject();
+            cJSON_AddStringToObject(r, "model", "lap_base");
+            cJSON_AddStringToObject(r, "version",
+                         desc ? desc->version : "unknown");
+            cJSON_AddNumberToObject(r, "ble_ver", 1);
+            cJSON_AddNumberToObject(r, "car_count", store->car_count);
+            uint32_t total = 0;
+            for (int i = 0; i < store->car_count; i++) {
+                total += store->cars[i].total_laps;
+            }
+            cJSON_AddNumberToObject(r, "total_laps", total);
+            char *json = cJSON_PrintUnformatted(r);
+            cJSON_Delete(r);
+            if (!json) return BLE_ATT_ERR_INSUFFICIENT_RES;
+            rc = os_mbuf_append(ctxt->om, json, strlen(json));
+            free(json);
+            return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+        }
+        if (chr_id == 3) { /* LAP_DATA - read: latest lap per car (snapshot) */
+            const lap_store_t *store = lap_store_get_all();
+            cJSON *r = cJSON_CreateObject();
+            cJSON_AddStringToObject(r, "event", "laps");
+            cJSON *arr = cJSON_AddArrayToObject(r, "cars");
+            for (int i = 0; i < LAP_STORE_MAX_CARS; i++) {
+                const car_lap_store_t *c = &store->cars[i];
+                if (!c->active || c->count == 0) continue;
+                int latest = (c->write_index + LAP_STORE_MAX_LAPS - 1) % LAP_STORE_MAX_LAPS;
+                cJSON *car = cJSON_CreateObject();
+                cJSON_AddStringToObject(car, "car_name", c->car_name);
+                cJSON_AddStringToObject(car, "car_mac", c->car_mac);
+                cJSON_AddNumberToObject(car, "lap_number", c->laps[latest].lap_number);
+                cJSON_AddNumberToObject(car, "lap_time_ms", c->laps[latest].lap_time_ms);
+                cJSON_AddItemToArray(arr, car);
+            }
+            char *json = cJSON_PrintUnformatted(r);
+            cJSON_Delete(r);
+            if (!json) return BLE_ATT_ERR_INSUFFICIENT_RES;
+            rc = os_mbuf_append(ctxt->om, json, strlen(json));
+            free(json);
+            return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+        }
+        return BLE_ATT_ERR_ATTR_NOT_FOUND;
+
+    case BLE_GATT_ACCESS_OP_WRITE_CHR: {
+        if (chr_id == 4) { /* LAP_CONTROL */
+            uint8_t buf[64];
+            uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
+            if (len == 0 || len >= sizeof(buf)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            os_mbuf_copydata(ctxt->om, 0, len, buf);
+            buf[len] = '\0';
+
+            cJSON *root = cJSON_Parse((char *)buf);
+            if (!root || !cJSON_IsObject(root)) {
+                if (root) cJSON_Delete(root);
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+
+            cJSON *cmd = cJSON_GetObjectItem(root, "cmd");
+            const char *cmd_s = cmd && cJSON_IsString(cmd) ? cmd->valuestring : "";
+            cJSON_Delete(root);
+
+            if (strcmp(cmd_s, "clear_laps") == 0) {
+                lap_store_clear();
+                ESP_LOGI(TAG, "Lap data cleared via BLE");
+                const char *resp = "{\"ok\":true}";
+                notify_json(conn_handle, s_chr_data_handle, resp);
+                return 0;
+            }
+
+            return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+        }
+        return BLE_ATT_ERR_ATTR_NOT_FOUND;
+    }
+
+    default:
+        return BLE_ATT_ERR_UNLIKELY;
+    }
+}
+
+
+/* GATT registration callback - capture assigned value handles */
+static void gatt_register_cb(struct ble_gatt_register_ctxt *ctxt, void *arg)
+{
+    (void)arg;
+    if (ctxt->op != BLE_GATT_REGISTER_OP_CHR) return;
+
+    if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_info_uuid.u) == 0) {
+        s_chr_info_handle = ctxt->chr.val_handle;
+    } else if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_data_uuid.u) == 0) {
+        s_chr_data_handle = ctxt->chr.val_handle;
+    } else if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_ctrl_uuid.u) == 0) {
+        s_chr_ctrl_handle = ctxt->chr.val_handle;
+    }
+}
+
+/* GATT service definition */
+static struct ble_gatt_chr_def lap_chars[] = {
+    {
+        .uuid = &lap_chr_info_uuid.u,
+        .access_cb = chr_access_cb,
+        .arg = (void *)2, /* DEVICE_INFO */
+        .flags = BLE_GATT_CHR_F_READ,
+    },
+    {
+        .uuid = &lap_chr_data_uuid.u,
+        .access_cb = chr_access_cb,
+        .arg = (void *)3, /* LAP_DATA */
+        .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_NOTIFY,
+    },
+    {
+        .uuid = &lap_chr_ctrl_uuid.u,
+        .access_cb = chr_access_cb,
+        .arg = (void *)4, /* LAP_CONTROL */
+        .flags = BLE_GATT_CHR_F_WRITE,
+    },
+    {
+        0, /* terminator */
+    },
+};
+
+static struct ble_gatt_svc_def lap_svc_defs[] = {
+    {
+        .type = BLE_GATT_SVC_TYPE_PRIMARY,
+        .uuid = &lap_svc_uuid.u,
+        .characteristics = lap_chars,
+    },
+    {
+        0, /* terminator */
+    },
+};
+
+/* Host task */
+static void ble_host_task(void *param)
+{
+    (void)param;
+    nimble_port_run();
+    s_ble_running = false;
+    vTaskDelete(NULL);
+}
+
+/* Forward declaration - advertising restarts on connect/disconnect. */
+static void ble_lap_advertise(void);
+
+/* GAP event callback */
+static int gap_event_cb(struct ble_gap_event *event, void *arg)
+{
+    (void)arg;
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        ESP_LOGI(TAG, "BLE client connected");
+        s_conn_handle = event->connect.conn_handle;
+        if (event->connect.status != 0) {
+            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+            ble_lap_advertise();
+        }
+        break;
+    case BLE_GAP_EVENT_DISCONNECT:
+        ESP_LOGI(TAG, "BLE client disconnected");
+        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        ble_lap_advertise();
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+/* Advertising */
+static void ble_lap_advertise(void)
+{
+    struct ble_gap_adv_params adv_params = {0};
+    struct ble_hs_adv_fields adv_fields = {0};
+    struct ble_hs_adv_fields rsp_fields = {0};
+
+    const char *name = "LapBase";
+    size_t name_len = strlen(name);
+    if (name_len > BLE_HS_ADV_MAX_FIELD_SZ) name_len = BLE_HS_ADV_MAX_FIELD_SZ;
+
+    adv_fields.flags = BLE_HS_ADV_F_DISC_GEN;
+    adv_fields.uuids128 = &lap_svc_uuid;
+    adv_fields.num_uuids128 = 1;
+    adv_fields.uuids128_is_complete = 1;
+    ble_gap_adv_set_fields(&adv_fields);
+
+    rsp_fields.name = (const uint8_t *)name;
+    rsp_fields.name_len = name_len;
+    rsp_fields.name_is_complete = 1;
+    ble_gap_adv_rsp_set_fields(&rsp_fields);
+
+    adv_params.conn_mode = BLE_GAP_CONN_MODE_UND;
+    adv_params.disc_mode = BLE_GAP_DISC_MODE_GEN;
+    adv_params.itvl_min = 0x0020;   /* 20ms */
+    adv_params.itvl_max = 0x0040;   /* 40ms */
+
+    ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, NULL, BLE_HS_FOREVER, &adv_params,
+                      gap_event_cb, NULL);
+    ESP_LOGI(TAG, "Advertising as 'LapBase' (connectable)");
+}
+
+esp_err_t ble_lap_start(void)
+{
+    if (s_ble_running) {
+        return ESP_OK;
+    }
+
+    esp_err_t err = nimble_port_init();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    ble_svc_gap_device_name_set("LapBase");
+
+    int rc = ble_gatts_count_cfg(lap_svc_defs);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_count_cfg failed: %d", rc);
+        return ESP_ERR_INVALID_STATE;
+    }
+    rc = ble_gatts_add_svcs(lap_svc_defs);
+    if (rc != 0) {
+        ESP_LOGE(TAG, "ble_gatts_add_svcs failed: %d", rc);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    ble_hs_cfg.sm_io_cap = BLE_SM_IOACT_NONE;
+    ble_hs_cfg.sm_bonding = 0;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 0;
+
+    ble_hs_cfg.gatts_register_cb = gatt_register_cb;
+
+    if (s_reply_queue == NULL) {
+        s_reply_queue = xQueueCreate(8, sizeof(ble_reply_t));
+        if (s_reply_queue == NULL) {
+            ESP_LOGE(TAG, "reply queue alloc failed");
+            return ESP_ERR_NO_MEM;
+        }
+        xTaskCreate(reply_task, "ble_reply", 3072, NULL, 5, NULL);
+    }
+
+    xTaskCreate(ble_host_task, "nimble_host", 4096, NULL, 5, NULL);
+    vTaskDelay(pdMS_TO_TICKS(500));
+
+    ble_lap_advertise();
+
+    s_ble_running = true;
+    ESP_LOGI(TAG, "BLE GATT server started");
+    return ESP_OK;
+}
+
+void ble_lap_stop(void)
+{
+    if (!s_ble_running) return;
+    ble_gap_adv_stop();
+    s_ble_running = false;
+    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    ESP_LOGI(TAG, "BLE stopped");
+}
+
+bool ble_lap_is_running(void)
+{
+    return s_ble_running;
+}
+
+esp_err_t ble_lap_notify_lap(const char *car_name,
+                             const char *car_mac,
+                             uint32_t lap_number,
+                             uint32_t lap_time_ms)
+{
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddStringToObject(r, "event", "lap");
+    if (car_name) cJSON_AddStringToObject(r, "car_name", car_name);
+    if (car_mac) cJSON_AddStringToObject(r, "car_mac", car_mac);
+    cJSON_AddNumberToObject(r, "lap_number", lap_number);
+    cJSON_AddNumberToObject(r, "lap_time_ms", lap_time_ms);
+    cJSON_AddNumberToObject(r, "lap_time_sec", (double)lap_time_ms / 1000.0);
+
+    char *json = cJSON_PrintUnformatted(r);
+    cJSON_Delete(r);
+    if (!json) return ESP_ERR_NO_MEM;
+
+    esp_err_t ret = ESP_OK;
+    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE && s_chr_data_handle != 0) {
+        notify_json(s_conn_handle, s_chr_data_handle, json);
+        ESP_LOGI(TAG, "Notified lap: %s, %d ms", car_name ? car_name : "?", lap_time_ms);
+    } else {
+        ret = ESP_ERR_INVALID_STATE;
+    }
+
+    free(json);
+    return ret;
+}

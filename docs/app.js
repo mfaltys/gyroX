@@ -14,6 +14,12 @@ const CHR_CFG  = '0000a102-0000-1000-8000-00805f9b34fb';
 const CHR_OTAC = '0000a103-0000-1000-8000-00805f9b34fb';
 const CHR_OTAD = '0000a104-0000-1000-8000-00805f9b34fb';
 
+/* Lap Timer base station BLE (separate service from gyroX car) */
+const LAP_SVC_UUID = '00001001-0000-1000-8000-00805f9b34fb';
+const LAP_CHR_INFO = '00001002-0000-1000-8000-00805f9b34fb';  // READ device info
+const LAP_CHR_DATA = '00001003-0000-1000-8000-00805f9b34fb';  // NOTIFY lap events
+const LAP_CHR_CTRL = '00001004-0000-1000-8000-00805f9b34fb';  // WRITE control
+
 const MTU_CHUNK   = 480;  // OTA data bytes per WRITE (device MTU is 517)
 /* Measured over BLE, windowed write-without-response: 1,250,992 bytes in
  * ~24.8 s (~50 KB/s) on a phone - throughput is stack-dependent (older
@@ -34,6 +40,13 @@ let chrInfo = null, chrCfg = null, chrOtac = null, chrOtad = null;
 let notifyResolve = null, notifyBuf = '';
 let connected = false;
 let otaBusy = false;
+
+/* Lap Timer base station connection state (independent of gyroX connection) */
+let lapDevice = null, lapServer = null;
+let lapChrInfo = null, lapChrData = null, lapChrCtrl = null;
+let lapConnected = false;
+let lapNotifyResolve = null, lapNotifyBuf = '';
+let cars = {};  // car_mac -> {name, laps: []}
 let connGen = 0;      // generation token - cancels superseded connect attempts
 let deviceVersion = null;   // firmware version reported by the device
 let releases = [];          // GitHub releases, newest first
@@ -137,7 +150,154 @@ function setConnectedUI(on) {
   updateOtaStatus();
 }
 
+function setLapConnectedUI(on) {
+  lapConnected = on;
+  el('btnLapConn').textContent = on ? 'Disconnect' : 'Connect to Base Station';
+  el('btnLapConn').classList.toggle('disconnect', on);
+  el('lapStatus').textContent = on
+    ? 'Connected - waiting for laps…'
+    : 'Not connected - tap Connect and pick LapBase.';
+  el('btnLapClear').disabled = !on;
+}
+
 function cfgNotifyHandler(ev) { onChrCfgValue(ev.target.value); }
+
+/* -------- Lap Timer notification handler -------- */
+/* Receives JSON like: {"event":"lap","car_name":"Losi Micro B","car_mac":"AA:BB:CC:DD:EE:FF","lap_number":3,"lap_time_ms":44890,"lap_time_sec":44.89} */
+function onLapChrDataValue(ev) {
+  handleLapPayload(ev.target.value);
+}
+
+/* Handles both live lap notifications and the connect-time snapshot. */
+function handleLapPayload(value) {
+  lapNotifyBuf += new TextDecoder().decode(value.buffer);
+  if (lapNotifyBuf.charCodeAt(0) !== 0x7b) { lapNotifyBuf = ''; return; }
+  try {
+    const obj = JSON.parse(lapNotifyBuf);
+    lapNotifyBuf = '';
+    if (obj && obj.event === 'lap') onLapReceived(obj);
+    else if (obj && obj.event === 'laps') onLapSnapshot(obj);
+  } catch (e) {
+    if (lapNotifyBuf.length > 600) lapNotifyBuf = '';
+  }
+}
+
+/* Connect-time snapshot: latest lap per car. Laps recorded before this
+ * connection exist only in the base station's store - notifications only
+ * carry NEW laps, so the snapshot is how earlier laps reach the phone. */
+function onLapSnapshot(obj) {
+  for (const c of (obj.cars || [])) {
+    const mac = c.car_mac || 'unknown';
+    if (!cars[mac]) cars[mac] = { name: 'Unknown Car', laps: [] };
+    cars[mac].name = c.car_name || cars[mac].name;
+    const entry = { lap: c.lap_number, ms: c.lap_time_ms };
+    const existing = cars[mac].laps.find(l => l.lap === entry.lap);
+    if (existing) Object.assign(existing, entry);
+    else cars[mac].laps.push(entry);
+    if (cars[mac].laps.length > 10) {
+      cars[mac].laps.sort((a, b) => a.lap - b.lap);
+      cars[mac].laps.shift();
+    }
+  }
+  renderLapList();
+}
+
+function onLapReceived(obj) {
+  const carMac = obj.car_mac || 'unknown';
+  const carName = obj.car_name || 'Unknown Car';
+  const lapNumber = obj.lap_number || 0;
+  const lapTimeMs = obj.lap_time_ms || 0;
+
+  /* Store in cars object (rolling 10 per car) */
+  if (!cars[carMac]) {
+    cars[carMac] = { name: carName, laps: [] };
+  }
+  const car = cars[carMac];
+  car.name = carName;  /* update in case name changed */
+  car.laps.push({ lap: lapNumber, ms: lapTimeMs });
+  if (car.laps.length > 10) car.laps.shift();  /* rolling 10 */
+
+  /* Auto-announce: speak the lap the moment it lands (if toggled) */
+  const autoSpeak = el('mAutoSpeak');
+  if (autoSpeak && autoSpeak.checked) {
+    if (!speakLap(carName, lapNumber, lapTimeMs)) {
+      el('lapMsg').textContent = 'TTS not available in this browser';
+    }
+  }
+
+  renderLapList();
+}
+
+function renderLapList() {
+  const list = el('lapList');
+  if (!list) return;
+  list.innerHTML = '';
+
+  const carMacs = Object.keys(cars);
+  if (carMacs.length === 0) {
+    list.innerHTML = '<div class="msg">No laps yet. Drive past the stop/start line.</div>';
+    return;
+  }
+
+  carMacs.forEach(mac => {
+    const car = cars[mac];
+    const laps = car.laps.slice().reverse();  /* newest first */
+    const section = document.createElement('div');
+    section.className = 'car-section';
+    const header = document.createElement('div');
+    header.className = 'car-header';
+    header.textContent = car.name + ' (' + car.laps.length + ' lap' + (car.laps.length !== 1 ? 's' : '') + ')';
+    section.appendChild(header);
+
+    const ul = document.createElement('ul');
+    ul.className = 'lap-list-ul';
+    laps.forEach(l => {
+      const li = document.createElement('li');
+      if (l.ms) {
+        const mins = Math.floor(l.ms / 60000);
+        const secs = ((l.ms % 60000) / 1000).toFixed(2);
+        li.textContent = 'Lap #' + l.lap + '  ' + mins + ':' + secs.padStart(2, '0');
+      } else {
+        li.textContent = 'Lap #' + l.lap + '  first pass';
+      }
+      ul.appendChild(li);
+    });
+    section.appendChild(ul);
+    list.appendChild(section);
+  });
+}
+
+/* Core TTS: announce one lap. Returns false if TTS is unavailable.
+ * Works without a fresh user gesture as long as the page has had one
+ * (the Connect click qualifies) - Chrome blocks only gestureless pages.
+ * Phrasing: skip "zero minutes" for sub-minute laps; singular "1 minute". */
+function speakLap(carName, lapNumber, lapTimeMs) {
+  if (!('speechSynthesis' in window)) return false;
+  const mins = Math.floor(lapTimeMs / 60000);
+  const secs = ((lapTimeMs % 60000) / 1000).toFixed(1);
+  let text;
+  if (!lapTimeMs) {
+    text = carName + ', lap ' + lapNumber + ', first pass';
+  } else if (mins === 0) {
+    text = carName + ', lap ' + lapNumber + ', ' + secs + ' seconds';
+  } else if (mins === 1) {
+    text = carName + ', lap ' + lapNumber + ', 1 minute ' + secs + ' seconds';
+  } else {
+    text = carName + ', lap ' + lapNumber + ', ' + mins + ' minutes ' + secs + ' seconds';
+  }
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-US';
+  /* Voice from the picker (persisted); falls back to the default if the
+   * saved name isn't offered on this device. */
+  const voiceName = localStorage.getItem('gyrox_voice');
+  if (voiceName) {
+    const v = window.speechSynthesis.getVoices().find(v => v.name === voiceName);
+    if (v) utterance.voice = v;
+  }
+  utterance.rate = 1.0;
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
 
 async function connect() {
   if (!navigator.bluetooth) { log('Web Bluetooth not available - use Chrome/Edge on Android', 'err'); return; }
@@ -214,6 +374,107 @@ async function openConnection() {
   loadOtaVersions();
   getSlots();
   return true;
+}
+
+/* ---------------------- Lap Timer Connect / Disconnect ---------------------- */
+async function connectLapTimer() {
+  if (!navigator.bluetooth) { log('Web Bluetooth not available - use Chrome/Edge on Android', 'err'); return; }
+  if (lapConnected) { disconnectLapTimer(); return; }
+  try {
+    log('Requesting base station…');
+    lapDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [LAP_SVC_UUID] }] });
+    lapDevice.addEventListener('gattserverdisconnected', onLapDisconnected);
+    await openLapConnection();
+  } catch (e) {
+    log('Connection failed: ' + e.message, 'err');
+    if (lapDevice) try { lapDevice.gatt.disconnect(); } catch (_) {}
+    lapDevice = null; lapServer = null;
+    setLapConnectedUI(false);
+  }
+}
+
+async function openLapConnection() {
+  const dev = lapDevice;
+  if (!dev) throw new Error('No device selected');
+  const gen = ++connGen;
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    if (gen !== connGen) return false;
+    try {
+      log(attempt === 1 ? 'Connecting to base station…' : 'Connect attempt ' + attempt + '…');
+      lapServer = await dev.gatt.connect();
+      if (!lapServer.connected) throw new Error('Link dropped during connect');
+      const svc = await lapServer.getPrimaryService(LAP_SVC_UUID);
+      lapChrInfo = await svc.getCharacteristic(LAP_CHR_INFO);
+      lapChrData = await svc.getCharacteristic(LAP_CHR_DATA);
+      lapChrCtrl = await svc.getCharacteristic(LAP_CHR_CTRL);
+      lapChrData.addEventListener('characteristicvaluechanged', onLapChrDataValue);
+      await lapChrData.startNotifications();
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      if (gen !== connGen) return false;
+      if (attempt < 3) {
+        log('Attempt ' + attempt + ' failed: ' + e.message + ' - retrying…', 'err');
+        await sleep(800);
+      }
+    }
+  }
+  if (gen !== connGen) return false;
+  if (lastErr) throw lastErr;
+
+  setLapConnectedUI(true);
+  log('Connected to base station', 'ok');
+  try {
+    const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
+    el('lapStatus').textContent = 'Connected · ' + (info.model || 'lap_base') +
+      ' v' + (info.version || '?') + ' · ' + (info.car_count || 0) + ' car(s) tracked';
+    log('Base station: ' + info.model + ' v' + info.version, 'ok');
+  } catch (e) { /* status stays generic */ }
+  /* Pull the latest-lap snapshot: laps recorded before this connection
+   * exist only in the base station's store - notifications only carry
+   * NEW laps. */
+  try {
+    const snapshot = await lapChrData.readValue();
+    handleLapPayload(snapshot);
+  } catch (e) {
+    log('Lap snapshot read failed: ' + e.message, 'err');
+  }
+  return true;
+}
+
+function onLapDisconnected() {
+  if (!lapConnected) return;
+  log('Base station disconnected', 'err');
+  lapDevice = null; lapServer = null;
+  lapChrInfo = null; lapChrData = null; lapChrCtrl = null;
+  setLapConnectedUI(false);
+}
+
+function disconnectLapTimer() {
+  connGen++;
+  setLapConnectedUI(false);
+  if (lapDevice && lapDevice.gatt.connected) lapDevice.gatt.disconnect();
+  lapDevice = null; lapServer = null;
+  log('Disconnected from base station');
+}
+
+async function clearLaps() {
+  if (!lapConnected || !lapChrCtrl) return;
+  if (!confirm('Clear all lap data? This cannot be undone.')) return;
+  try {
+    await lapChrCtrl.writeValue(new TextEncoder().encode(JSON.stringify({ cmd: 'clear_laps' })));
+    cars = {};
+    renderLapList();
+    el('lapMsg').textContent = 'All laps cleared';
+    setTimeout(() => { el('lapMsg').textContent = ''; }, 1500);
+    log('Laps cleared', 'ok');
+  } catch (e) {
+    el('lapMsg').textContent = 'Clear failed: ' + e.message;
+    log('Clear failed: ' + e.message, 'err');
+  }
 }
 
 function onDisconnected() {
@@ -821,8 +1082,60 @@ el('mDlpf').addEventListener('change', (e) => saveAdvField('gyro_dlpf', e.target
 el('mFs').addEventListener('change', (e) => saveAdvField('gyro_fs', e.target, 'Gyro range'));
 el('swGyro').addEventListener('change', (e) => toggleGyro(e.target.checked));
 
+/* Lap Timer event listeners */
+el('btnLapConn').addEventListener('click', connectLapTimer);
+el('btnLapClear').addEventListener('click', clearLaps);
+
+/* Auto-announce toggle persists across sessions (localStorage) */
+el('mAutoSpeak').checked = localStorage.getItem('gyrox_autospeak') === '1';
+el('mAutoSpeak').addEventListener('change', (e) => {
+  localStorage.setItem('gyrox_autospeak', e.target.checked ? '1' : '0');
+  log('Lap auto-announce ' + (e.target.checked ? 'ON' : 'off'));
+});
+
+/* TTS voice picker - the voice list loads async on Chrome, so refresh on
+ * voiceschanged plus a couple of timed retries as a backstop. The saved
+ * choice persists; a device that doesn't offer it falls back to default. */
+function refreshVoiceList() {
+  if (!('speechSynthesis' in window)) return;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return;
+  const saved = localStorage.getItem('gyrox_voice') || '';
+  const sel = el('mVoice');
+  sel.innerHTML = '<option value="">Default voice</option>';
+  voices.forEach(v => {
+    const o = document.createElement('option');
+    o.value = v.name;
+    o.textContent = v.name + ' (' + v.lang + ')';
+    if (v.name === saved) o.selected = true;
+    sel.appendChild(o);
+  });
+}
+refreshVoiceList();
+if ('speechSynthesis' in window) {
+  window.speechSynthesis.onvoiceschanged = refreshVoiceList;
+  setTimeout(refreshVoiceList, 500);
+  setTimeout(refreshVoiceList, 2000);
+}
+el('mVoice').addEventListener('change', (e) => {
+  localStorage.setItem('gyrox_voice', e.target.value);
+  log('TTS voice set to: ' + (e.target.value || 'default'));
+  /* Sample the newly picked voice so you can hear it before racing */
+  if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance('Voice set. Ready to time some laps.');
+    const v = window.speechSynthesis.getVoices().find(v => v.name === e.target.value);
+    if (v) { u.voice = v; u.lang = v.lang; }
+    window.speechSynthesis.cancel();   /* don't queue behind a pending lap callout */
+    window.speechSynthesis.speak(u);
+  }
+});
+
+/* Disable lap buttons until connected */
+el('btnLapClear').disabled = true;
+
 /* ---------------------------- Init -------------------------------- */
 setConnectedUI(false);
+setLapConnectedUI(false);
 log('Ready. Tap Connect and pick gyroX.');
 if (!navigator.bluetooth) log('Web Bluetooth not available in this browser - use Chrome/Edge on Android.', 'err');
 

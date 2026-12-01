@@ -1,0 +1,126 @@
+/* lap_base - ESP32 #2 (Base Station / Phone Handler)
+ *
+ * Receives lap events from ESP32 #1 (Lap Detector) over I2C,
+ * stores them per-car, and serves them to phones via BLE GATT.
+ *
+ * Wire from ESP32 #1:
+ *   D0 (GPIO 2/SDA) <- D0 (GPIO 2/SDA)
+ *   D1 (GPIO 3/SCL) <- D1 (GPIO 3/SCL)
+ *   GND             <- GND
+ */
+
+#include "ble_lap.h"
+#include "i2c_slave.h"
+#include "lap_store.h"
+
+#include <esp_log.h>
+#include <esp_err.h>
+#include <esp_timer.h>
+#include <nvs_flash.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <driver/gpio.h>
+
+static const char *TAG = "LAP_BASE";
+
+/* NimBLE expects NVS to be up before the host starts. */
+static void nvs_safe_init(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+}
+
+/* GPIO for phone-connected LED */
+#define GPIO_LED_CONNECTED GPIO_NUM_4   /* XIAO ESP32-S3 D3 (GPIO3/D2 is a strapping pin - avoided) */
+
+/* I2C slave callback: called when a lap is detected from ESP32 #1 */
+static void on_i2c_lap(const uint8_t *mac,
+                       const char *name,
+                       uint32_t lap_time_ms)
+{
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+
+    /* Store the lap in the per-car rolling buffer */
+    lap_store_add((const char *)mac, name, now_ms, lap_time_ms);
+
+    /* Get the car's lap number for notification */
+    const car_lap_store_t *car = lap_store_get_car((const char *)mac);
+    uint32_t lap_number = car ? car->total_laps : 0;
+
+    /* Notify connected phone via BLE GATT */
+    esp_err_t ret = ble_lap_notify_lap(name, (const char *)mac,
+                                       lap_number, lap_time_ms);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "ble_lap_notify_lap failed: %s", esp_err_to_name(ret));
+    }
+
+    ESP_LOGI(TAG, "Lap: %s lap #%d = %d ms",
+             name ? name : "unknown", lap_number, lap_time_ms);
+}
+
+/* I2C slave callback: called when clear is requested */
+static void on_i2c_clear(void)
+{
+    lap_store_clear();
+    ESP_LOGI(TAG, "All lap data cleared via I2C");
+}
+
+/* Main task: processes I2C commands */
+static void base_task(void *arg)
+{
+    (void)arg;
+
+    /* Set up LED */
+    gpio_set_direction(GPIO_LED_CONNECTED, GPIO_MODE_OUTPUT);
+    gpio_set_level(GPIO_LED_CONNECTED, 0);
+
+    /* Initialize I2C slave */
+    esp_err_t ret = i2c_slave_init();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "i2c_slave_init failed: %s", esp_err_to_name(ret));
+        vTaskDelete(NULL);
+        return;
+    }
+    i2c_slave_set_lap_cb(on_i2c_lap);
+    i2c_slave_set_clear_cb(on_i2c_clear);
+
+    /* Initialize lap store */
+    lap_store_init();
+
+    /* Initialize BLE GATT server */
+    ret = ble_lap_start();
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "ble_lap_start failed: %s", esp_err_to_name(ret));
+        vTaskDelete(NULL);
+        return;
+    }
+
+    ESP_LOGI(TAG, "Lap base station running");
+
+    while (1) {
+        /* Process any pending I2C commands */
+        esp_err_t iret = i2c_slave_process();
+        if (iret == ESP_OK) {
+            /* Command was processed - could blink LED here */
+        }
+
+        /* Update LED based on BLE connection state */
+        gpio_set_level(GPIO_LED_CONNECTED, ble_lap_is_running() ? 1 : 0);
+
+        vTaskDelay(pdMS_TO_TICKS(50));  /* 20 Hz main loop */
+    }
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "Lap Base Station starting (ESP32-S3)");
+
+    nvs_safe_init();
+
+    /* Start the base station task */
+    xTaskCreate(base_task, "base", 4096, NULL, 5, NULL);
+}

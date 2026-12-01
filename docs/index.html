@@ -25,6 +25,7 @@
     <button class="tab active" data-tab="drive" role="tab" aria-selected="true">Drive</button>
     <button class="tab" data-tab="leds" role="tab" aria-selected="false">LEDs</button>
     <button class="tab" data-tab="advanced" role="tab" aria-selected="false">Advanced</button>
+    <button class="tab" data-tab="laptimer" role="tab" aria-selected="false">Lap Timer</button>
   </nav>
 
   <div class="tabpanels">
@@ -184,6 +185,29 @@
           <div class="msg">For offline installs - releases normally load from GitHub automatically.</div>
         </div>
       </div>
+    </section>
+
+    <section class="tabpanel" id="tab-laptimer" role="tabpanel">
+      <div class="row">
+        <button id="btnLapConn" class="btn-conn">Connect to Base Station</button>
+      </div>
+      <div id="lapStatus" class="msg">Not connected - tap Connect and pick LapBase.</div>
+      <div class="row">
+        <label>Auto-announce</label>
+        <span class="voice-row">
+          <label class="switch sm" title="Speak laps as they are captured">
+            <input type="checkbox" id="mAutoSpeak"><span class="sl"></span>
+          </label>
+          <select id="mVoice"><option value="">Default voice</option></select>
+        </span>
+      </div>
+      <div id="lapList" class="lap-list">
+        <!-- Lap entries grouped by car name will be injected here -->
+      </div>
+      <div class="row act">
+        <button id="btnLapClear" class="btn-full">Clear All Laps</button>
+      </div>
+      <div id="lapMsg" class="msg"></div>
     </section>
 
   </div>

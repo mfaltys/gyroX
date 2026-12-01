@@ -158,14 +158,33 @@ input:checked + .sl:after { transform: translateX(20px); }
 .gyro-switch input:checked + .gs-track::after { transform: translateX(14px); background: #002233; }
 .gyro-switch input:disabled + .gs-track { opacity: 0.4; }
 
-/* disconnected: dim + lock everything below the header */
+/* disconnected: dim + lock gyroX-device-dependent content. The Lap Timer
+   tab runs on its own BLE connection, so its tab button and panel stay
+   fully interactive while everything else waits for a car connection. */
 .shell > :not(.bar) { transition: opacity 0.2s ease; }
-.shell.off > :not(.bar) { opacity: 0.45; pointer-events: none; user-select: none; }
+.shell.off nav.tabs > .tab:not([data-tab="laptimer"]) { opacity: 0.45; pointer-events: none; user-select: none; }
+.shell.off #tab-drive,
+.shell.off #tab-leds,
+.shell.off #tab-advanced { opacity: 0.45; pointer-events: none; user-select: none; }
 
 
 /* OTA rows */
 .value { font-size: 13px; font-weight: 600; color: var(--text); text-align: right; word-break: break-all; }
 .btn-full.ota-update { background: var(--accent); color: #002233; border-color: var(--accent); font-weight: 700; text-align: center; }
 .btn-full.ota-update:hover:not(:disabled) { background: #4ecbff; }
+
+/* ---------- Lap Timer tab ---------- */
+.car-section { margin: 10px 0; padding: 10px 8px; background: #162438; border: 1px solid var(--border); border-radius: 10px; }
+.car-header { font-size: 14px; font-weight: 700; color: var(--accent); margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.lap-list-ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.lap-list-ul li { font-size: 13px; font-variant-numeric: tabular-nums; padding: 4px 6px; background: #0f1a2c; border-radius: 6px; }
+.lap-list-ul li:nth-child(even) { background: #14243a; }
+
+/* Lap Timer: compact toggle + inline voice picker */
+.voice-row { display: flex; align-items: center; gap: 10px; flex: 1; justify-content: flex-end; }
+.voice-row select { flex: 1; min-width: 0; max-width: 220px; }
+.switch.sm { width: 36px; height: 20px; }
+.switch.sm .sl:after { width: 16px; height: 16px; left: 2px; bottom: 2px; }
+.switch.sm input:checked + .sl:after { transform: translateX(16px); }
 
 .log .info { color: var(--muted); }

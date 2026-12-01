@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# ============================================================
+#  gyroX build script (ESP32-C3) - Git Bash version
+#
+#  Usage:   ./build.sh               -> idf.py build
+#           ./build.sh flash -p COMx -> flash
+#           ./build.sh monitor       -> serial monitor
+#
+#  Windows-native equivalents: build.bat / build_cmd.bat
+# ============================================================
+set -e
+
+# ESP-IDF warns about (and historically misbehaves in) MSYS/Mingw envs.
+# Git Bash sets MSYSTEM=MINGW64 which trips that guard - drop it so idf.py
+# sees a plain Windows environment. Our PATH already carries the tools.
+unset MSYSTEM
+
+# NOTE: env vars passed to python.exe must be Windows-style paths (C:/...),
+# but PATH entries must be MSYS-style (/c/...) for bash to find the exes.
+export IDF_TOOLS_PATH="C:/Espressif/tools"
+export IDF_PATH="C:/esp/v6.0.1/esp-idf"
+export IDF_PYTHON_ENV_PATH="C:/Espressif/tools/python/v6.0.1/venv"
+export IDF_CCACHE_ENABLE=1
+export ESP_IDF_VERSION=6.0.1
+
+export PATH="/c/Espressif/tools/ccache/4.12.1/ccache-4.12.1-windows-x86_64:$PATH"
+export PATH="/c/Espressif/tools/cmake/4.0.3/bin:$PATH"
+export PATH="/c/Espressif/tools/ninja/1.12.1:$PATH"
+export PATH="/c/Espressif/tools/riscv32-esp-elf/esp-15.2.0_20251204/riscv32-esp-elf/bin:$PATH"
+export PATH="/c/Espressif/tools/xtensa-esp-elf/esp-15.2.0_20251204/xtensa-esp-elf/bin:$PATH"
+
+PY="/c/Espressif/tools/python/v6.0.1/venv/Scripts/python.exe"
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+ACTION="$*"
+[ -z "$ACTION" ] && ACTION="build"
+
+exec "$PY" "$SCRIPT_DIR/idf_run.py" $ACTION
