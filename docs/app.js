@@ -199,6 +199,11 @@ function onLapSnapshot(obj) {
       cars[mac].laps.shift();
     }
   }
+  /* Big display: show the first car's latest lap on connect (no flash) */
+  const first = (obj.cars || []).find(c => c.lap_number !== undefined);
+  if (first) {
+    updateBigLap(first.car_name || 'Unknown Car', first.lap_number, first.lap_time_ms || 0, false);
+  }
   renderLapList();
 }
 
@@ -225,6 +230,7 @@ function onLapReceived(obj) {
     }
   }
 
+  updateBigLap(carName, lapNumber, lapTimeMs, true);
   renderLapList();
 }
 
@@ -267,24 +273,52 @@ function renderLapList() {
   });
 }
 
+/* At-a-glance latest-lap readout (big display at the top of the tab) */
+function fmtLapTime(ms) {
+  const mins = Math.floor(ms / 60000);
+  const secs = (ms % 60000) / 1000;
+  return mins > 0 ? mins + ':' + secs.toFixed(2).padStart(5, '0') : secs.toFixed(2);
+}
+
+function updateBigLap(carName, lapNumber, ms, flash) {
+  const box = el('lapBig');
+  if (!box) return;
+  el('lapBigTime').textContent = fmtLapTime(ms);
+  el('lapBigSub').textContent = carName + ' · lap #' + lapNumber + (ms ? '' : ' · first pass');
+  if (flash) {
+    box.classList.remove('flash');
+    void box.offsetWidth;   /* force reflow so the animation restarts */
+    box.classList.add('flash');
+  }
+}
+
 /* Core TTS: announce one lap. Returns false if TTS is unavailable.
  * Works without a fresh user gesture as long as the page has had one
  * (the Connect click qualifies) - Chrome blocks only gestureless pages.
- * Phrasing: skip "zero minutes" for sub-minute laps; singular "1 minute". */
+ * The sentence is assembled from the Auto-announce section toggles:
+ * [car name][lap number]time - e.g. "Losi truck, lap 3, 11.5 seconds",
+ * or with both toggles off, just the time: "11.5 seconds". */
 function speakLap(carName, lapNumber, lapTimeMs) {
   if (!('speechSynthesis' in window)) return false;
+  const sayName = el('mSpeakName') && el('mSpeakName').checked;
+  const sayNum  = el('mSpeakNum')  && el('mSpeakNum').checked;
   const mins = Math.floor(lapTimeMs / 60000);
   const secs = ((lapTimeMs % 60000) / 1000).toFixed(1);
-  let text;
+  let timeText;
   if (!lapTimeMs) {
-    text = carName + ', lap ' + lapNumber + ', first pass';
+    timeText = 'first pass';
   } else if (mins === 0) {
-    text = carName + ', lap ' + lapNumber + ', ' + secs + ' seconds';
+    timeText = secs + ' seconds';
   } else if (mins === 1) {
-    text = carName + ', lap ' + lapNumber + ', 1 minute ' + secs + ' seconds';
+    timeText = '1 minute ' + secs + ' seconds';
   } else {
-    text = carName + ', lap ' + lapNumber + ', ' + mins + ' minutes ' + secs + ' seconds';
+    timeText = mins + ' minutes ' + secs + ' seconds';
   }
+  const parts = [];
+  if (sayName) parts.push(carName);
+  if (sayNum) parts.push('lap ' + lapNumber);
+  parts.push(timeText);
+  const text = parts.join(', ');
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-US';
   /* Voice from the picker (persisted); falls back to the default if the
@@ -468,6 +502,8 @@ async function clearLaps() {
     await lapChrCtrl.writeValue(new TextEncoder().encode(JSON.stringify({ cmd: 'clear_laps' })));
     cars = {};
     renderLapList();
+    el('lapBigTime').textContent = '--';
+    el('lapBigSub').textContent = 'all laps cleared';
     el('lapMsg').textContent = 'All laps cleared';
     setTimeout(() => { el('lapMsg').textContent = ''; }, 1500);
     log('Laps cleared', 'ok');
@@ -1091,6 +1127,17 @@ el('mAutoSpeak').checked = localStorage.getItem('gyrox_autospeak') === '1';
 el('mAutoSpeak').addEventListener('change', (e) => {
   localStorage.setItem('gyrox_autospeak', e.target.checked ? '1' : '0');
   log('Lap auto-announce ' + (e.target.checked ? 'ON' : 'off'));
+});
+/* Callout content toggles - default ON (absent key = checked) */
+el('mSpeakName').checked = localStorage.getItem('gyrox_speak_name') !== '0';
+el('mSpeakName').addEventListener('change', (e) => {
+  localStorage.setItem('gyrox_speak_name', e.target.checked ? '1' : '0');
+  log('Callouts: car name ' + (e.target.checked ? 'on' : 'off'));
+});
+el('mSpeakNum').checked = localStorage.getItem('gyrox_speak_num') !== '0';
+el('mSpeakNum').addEventListener('change', (e) => {
+  localStorage.setItem('gyrox_speak_num', e.target.checked ? '1' : '0');
+  log('Callouts: lap number ' + (e.target.checked ? 'on' : 'off'));
 });
 
 /* TTS voice picker - the voice list loads async on Chrome, so refresh on

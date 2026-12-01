@@ -192,14 +192,9 @@
         <button id="btnLapConn" class="btn-conn">Connect to Base Station</button>
       </div>
       <div id="lapStatus" class="msg">Not connected - tap Connect and pick LapBase.</div>
-      <div class="row">
-        <label>Auto-announce</label>
-        <span class="voice-row">
-          <label class="switch sm" title="Speak laps as they are captured">
-            <input type="checkbox" id="mAutoSpeak"><span class="sl"></span>
-          </label>
-          <select id="mVoice"><option value="">Default voice</option></select>
-        </span>
+      <div class="lap-big" id="lapBig">
+        <div class="lap-big-time" id="lapBigTime">--</div>
+        <div class="lap-big-sub" id="lapBigSub">waiting for laps…</div>
       </div>
       <div id="lapList" class="lap-list">
         <!-- Lap entries grouped by car name will be injected here -->
@@ -208,9 +203,29 @@
         <button id="btnLapClear" class="btn-full">Clear All Laps</button>
       </div>
       <div id="lapMsg" class="msg"></div>
-    </section>
 
-  </div>
+      <div class="collapsible">
+        <div class="sep" data-collapse="ann">Auto-announce <span class="chev">▸</span></div>
+        <div class="collapse-content" id="collapse-ann">
+          <div class="row">
+            <label>Enabled</label>
+            <label class="switch sm"><input type="checkbox" id="mAutoSpeak"><span class="sl"></span></label>
+          </div>
+          <div class="row">
+            <label>Say car name</label>
+            <label class="switch sm"><input type="checkbox" id="mSpeakName"><span class="sl"></span></label>
+          </div>
+          <div class="row">
+            <label>Say lap number</label>
+            <label class="switch sm"><input type="checkbox" id="mSpeakNum"><span class="sl"></span></label>
+          </div>
+          <div class="row">
+            <label>Voice</label>
+            <select id="mVoice"><option value="">Default voice</option></select>
+          </div>
+        </div>
+      </div>
+    </section>
 
   <div class="collapsible">
     <div class="sep" data-collapse="log">Log <span class="chev">▸</span></div>
