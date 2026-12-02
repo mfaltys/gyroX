@@ -22,7 +22,8 @@
 #include "mixing.h"
 #include "web.h"
 #include "ble.h"
-#include "leds.h"
+#include "port.h"
+#include "gps.h"
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -82,6 +83,11 @@ static void mixing_task(void *arg)
     while (1) {
         vTaskDelayUntil(&last, pdMS_TO_TICKS(10)); /* 100 Hz control loop */
         mixing_update();
+        /* GPS max-G capture runs off the same 100 Hz cadence: the newest
+         * |a| sample is already fresh from mixing_update()'s gyro_read(). */
+        if (port_get_mode() == PORT_GPS) {
+            gps_feed_accel(gyro_accel_g());
+        }
     }
 }
 
@@ -109,9 +115,10 @@ void app_main(void)
     servo_init();
     mixing_init();
 
-    leds_init();   /* WS2812B rail: sets up RMT, applies saved on/off + color */
+    port_init();   /* expansion port: WS2812B rail and/or GPS per saved mode */
 
     xTaskCreate(mixing_task, "mixing", 3072, NULL, 6, NULL);
+    /* (mixing_task also feeds the GPS max-G capture at 100 Hz) */
 
     /* BLE: always-on config + OTA channel. Stopped when the AP comes up,
      * restarted on next power cycle. */

@@ -66,6 +66,9 @@ Published tags are immutable - never re-point one.
 - Tuning profiles - General / Drift / Bashing / Custom - one tap in the web UI
 - Gyro DLPF bandwidth and full-scale range, applied live
 - 3x WS2812B LED rail on D6, on/off + color + brightness from the web UI
+- Expansion port ("Port" tab): the LED rail and an optional GP-02-Kit GPS share one
+  user-selected pin - pick Lights or GPS speed per board, records (top speed, max G,
+  0-30, distance) persist in NVS and sync to the phone over BLE
 - OTA firmware updates over the AP web UI
 - Web UI at http://192.168.4.1/ while in AP mode, captive portal DNS included
 - Settings survive reboots (NVS)
@@ -115,6 +118,9 @@ internal pull-ups usually suffice at 100 kHz.
 **LED rail:** 3× WS2812B on **D6 (GPIO 21)** - data into the first LED's DIN, powered
 from 3V3 with common GND. Full white on all three draws ~150-200 mA; prefer medium
 colors, or feed the rail from an external supply (common ground still required).
+The rail lives on the **expansion port**: the pin defaults to D6 but is user-settable
+(Advanced → Port pin, temporary bring-up setting), and the same pin can instead carry
+a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 
 > GPIO pins are compile-time defaults in `main/config.h` - change them there and rebuild
 > if you want a different layout. All *tuning* values (gain, mode, trim, servo limits…)
@@ -162,6 +168,9 @@ colors, or feed the rail from an external supply (common ground still required).
 | leds_on | LED rail power | 0 |
 | leds_color | LED rail color, 0xRRGGBB | 0xFF0000 |
 | leds_bright | LED rail brightness, % | 100 |
+| xtra_mode | Port function: 0 off, 1 lights, 2 gps | 1 (lights) |
+| xtra_pin | Port GPIO (dev-only setting, frozen at production) | 21 |
+| gps_units | GPS display units: 0 km/h, 1 mph | 1 (mph) |
 | web_ap_ssid | AP SSID in web UI mode | gyroX |
 
 ## Build & flash

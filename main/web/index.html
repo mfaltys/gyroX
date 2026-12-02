@@ -22,7 +22,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="drive" role="tab" aria-selected="true">Drive</button>
-    <button class="tab" data-tab="leds" role="tab" aria-selected="false">LEDs</button>
+    <button class="tab" data-tab="port" role="tab" aria-selected="false">Port</button>
     <button class="tab" data-tab="advanced" role="tab" aria-selected="false">Advanced</button>
   </nav>
 
@@ -98,21 +98,64 @@
       <div id="mMsg" class="msg"></div>
     </section>
 
-    <section class="tabpanel" id="tab-leds" role="tabpanel">
+    <section class="tabpanel" id="tab-port" role="tabpanel">
       <div class="row">
-        <label>Power</label>
-        <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
+        <label>Port function</label>
+        <span class="colorrow">
+          <select id="mPortMode">
+            <option value="0">Off</option>
+            <option value="1">Lights</option>
+            <option value="2">GPS speed</option>
+          </select>
+          <span class="vunit" id="vPortPin"></span>
+        </span>
       </div>
-      <div class="row">
-        <label>Color</label>
-        <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+      <div id="portMsg" class="msg"></div>
+      <div id="portHint" class="hint" style="display:none"></div>
+
+      <div id="portLights">
+        <div class="row">
+          <label>Power</label>
+          <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
+        </div>
+        <div class="row">
+          <label>Color</label>
+          <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+        </div>
+        <div class="row">
+          <label>Brightness</label>
+          <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
+          <input type="range" id="mLedsBright" min="0" max="100">
+          <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
+          <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+        </div>
       </div>
-      <div class="row">
-        <label>Brightness</label>
-        <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
-        <input type="range" id="mLedsBright" min="0" max="100">
-        <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
-        <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+
+      <div id="portGps" style="display:none">
+        <div class="gps-speed"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
+        <div id="gpsStatus" class="msg" style="text-align:center;">Starting GPS…</div>
+        <div class="tel-grid">
+          <div class="tel-item"><div class="tel-label">Top speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
+          <div class="tel-item"><div class="tel-label">Max G</div><div class="tel-val" id="gMaxG">0.0</div><div class="tel-unit">G</div></div>
+          <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
+          <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
+          <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
+          <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
+        </div>
+        <div class="row act" style="margin-top:10px;">
+          <button id="btnGpsReset" class="btn-full">Reset session</button>
+        </div>
+        <div class="row">
+          <label>Units</label>
+          <select id="mGpsUnits">
+            <option value="0">km/h</option>
+            <option value="1">mph</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="portOff" style="display:none">
+        <div class="msg">Port disabled - pick a function above.</div>
       </div>
     </section>
 
@@ -148,12 +191,24 @@
           <option value="2000">±2000 °/s</option>
         </select>
       </div>
-      <div class="row plain">
+      <div class="row">
         <label>Gyro zero offset (°/s)</label>
-        <span id="mGzoff" class="value">-</span>
+        <span class="ver-line">
+          <span id="mGzoff" class="value">-</span>
+          <button id="btnCal" class="btn-mini" title="Keep the car completely still while calibrating">Calibrate</button>
+        </span>
       </div>
-      <div class="row"><button id="btnCal" class="btn-full">Calibrate gyro (car still!)</button></div>
       <div id="calMsg" class="msg"></div>
+
+      <div class="sep">Port (dev)</div>
+      <div class="row">
+        <label>Port pin (GPIO)</label>
+        <span class="ver-line">
+          <input type="text" id="mPortPin" class="num" inputmode="numeric" placeholder="21">
+          <button id="btnSavePin" class="btn-mini">Save</button>
+        </span>
+      </div>
+      <div id="portPinMsg" class="msg"></div>
 
       <div class="sep">Firmware update (OTA)</div>
       <div class="row"><label>Firmware file (.bin)</label><input type="file" id="otaFile" accept=".bin"></div>
@@ -169,6 +224,7 @@
     <div class="tel-item"><div class="tel-label">Rate</div><div class="tel-val" id="rate">0</div><div class="tel-unit">°/s</div></div>
     <div class="tel-item"><div class="tel-label">Heading</div><div class="tel-val" id="heading">0</div><div class="tel-unit">°</div></div>
     <div class="tel-item"><div class="tel-label">Output</div><div class="tel-val" id="output">0</div><div class="tel-unit">%</div></div>
+    <div class="tel-item" id="telSpeed" style="display:none"><div class="tel-label">Speed</div><div class="tel-val" id="tSpeed">0</div><div class="tel-unit" id="tSpeedU">mph</div></div>
   </div>
 </div>
 <script>
@@ -207,6 +263,11 @@ function applyCfg(c){
   el('vBright').textContent = el('mLedsBright').value;
   el('mDevName').value = c.device_name || '';
   el('mApName').textContent = c.device_name ? 'gyroX-' + c.device_name : 'gyroX';
+  el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
+  el('mGpsUnits').value = String(c.gps_units === undefined ? 1 : c.gps_units);
+  el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
+  curPortPin = c.xtra_pin === undefined ? null : c.xtra_pin;
+  applyPortMode();
 }
 function saveCfg(){
   const body = {
@@ -250,6 +311,89 @@ function resetHead(){
     setTimeout(() => { el('mMsg').textContent = ''; }, 1000);
   });
 }
+
+/* ---------- Port tab ---------- */
+let portHintDone = false;   /* GPS hint retires once the module is seen */
+let curPortPin = null;      /* saved port pin - drives the inline GPIO label */
+const PORT_NAMES = ['Off', 'Lights', 'GPS speed'];
+const PORT_HINTS = {
+  0: '',
+  1: 'Wire the WS2812B data-in to the port SIG pin. Power the rail from the port 5V pin with common ground.',
+  2: 'GPS: TX0 -> SIG through 1k (RX0 tied to SIG), VCC -> 5V, GND -> GND. First fix takes ~30-60 s outdoors.',
+};
+function applyPortMode() {
+  const m = Number(el('mPortMode').value);
+  el('portLights').style.display = m === 1 ? '' : 'none';
+  el('portGps').style.display = m === 2 ? '' : 'none';
+  el('portOff').style.display = m === 0 ? '' : 'none';
+  el('telSpeed').style.display = m === 2 ? '' : 'none';
+  el('vPortPin').textContent = curPortPin === null ? '' : 'GPIO ' + curPortPin;
+  const h = el('portHint');
+  if ((m === 0 || m === 1) && curPortPin === 21) {
+    /* C3 factory pin: it is the console TX, so it can drive Lights only.
+     * Say so BEFORE the user tries to select GPS and bounces off. */
+    h.textContent = 'This port is on GPIO 21 - the factory LED pin, which is also the console TX, so it can drive Lights only. To use GPS: set Advanced → Port pin to 3, 4 or 5, wire the GPS to that pin, then switch the function here.';
+    h.style.display = '';
+    return;
+  }
+  h.textContent = PORT_HINTS[m] || '';
+  h.style.display = (m === 2 && portHintDone) || !h.textContent ? 'none' : '';
+}
+el('mPortMode').addEventListener('change', async () => {
+  const m = Number(el('mPortMode').value);
+  try {
+    const r = await post('/api/config', { xtra_mode: m });
+    if (!r.ok) {
+      const j = await r.json().catch(() => null);
+      throw new Error((j && j.error) || 'save failed');
+    }
+    applyPortMode();
+    el('portMsg').classList.remove('err');
+    el('portMsg').textContent = 'Port set to ' + (PORT_NAMES[m] || '?');
+    setTimeout(() => { el('portMsg').textContent = ''; }, 1500);
+  } catch (e) {
+    el('portMsg').textContent = 'Rejected: ' + e.message;
+    el('portMsg').classList.add('err');
+    loadCfg();   /* restore the select to what actually runs */
+  }
+});
+el('mGpsUnits').addEventListener('change', async (e) => { await saveAdvField('gps_units', e.target); });
+el('btnSavePin').onclick = async () => {
+  const v = parseInt(el('mPortPin').value, 10);
+  if (isNaN(v)) { el('portPinMsg').textContent = 'Enter a GPIO number (e.g. 21)'; return; }
+  try {
+    const r = await post('/api/config', { xtra_pin: v });
+    if (!r.ok) {
+      const j = await r.json().catch(() => null);
+      throw new Error((j && j.error) || 'rejected');
+    }
+    el('portPinMsg').textContent = 'Port pin set to GPIO ' + v;
+    setTimeout(() => { el('portPinMsg').textContent = ''; }, 2500);
+  } catch (e) {
+    el('portPinMsg').textContent = 'Rejected: ' + e.message;
+    el('portPinMsg').classList.add('err');
+  }
+  loadCfg();
+};
+el('btnGpsReset').onclick = async () => {
+  try {
+    const r = await post('/api/gps_reset', {});
+    if (!r.ok) throw new Error((await r.text()) || 'failed');
+    el('portMsg').textContent = 'Session reset';
+    setTimeout(() => { el('portMsg').textContent = ''; }, 1500);
+  } catch (e) {
+    el('portMsg').textContent = 'Reset failed: ' + e.message;
+  }
+  loadState();
+};
+function fmtSpeed(x10, units) {
+  const kmh = x10 / 10;
+  return units === 1 ? kmh / 1.609344 : kmh;
+}
+function fmtMoving(s) {
+  const m = Math.floor(s / 60), ss = s % 60;
+  return m + ':' + String(ss).padStart(2, '0');
+}
 function loadCfg(){ get('/api/config').then(applyCfg).catch(() => {}); }
 function loadState(){
   get('/api/state').then(s => {
@@ -260,6 +404,32 @@ function loadState(){
     if (Date.now() - swGyroTouched > 1000) el('swGyro').checked = !!s.gyro_on;
     el('status').textContent = (s.rx_valid ? 'RX OK' : 'NO RX!') + '  ·  gyro ' + (s.gyro_ready ? 'OK' : '---') +
                                (s.gyro_on ? '' : '  ·  OFF');
+    if (s.port_mode === 2 && s.gps_speed_x10 !== undefined) {
+      const u = s.gps_units;
+      const unit = u === 1 ? 'mph' : 'km/h';
+      const spd = fmtSpeed(s.gps_speed_x10, u);
+      el('gpsSpeed').textContent = spd.toFixed(1);
+      el('tSpeed').textContent = spd.toFixed(1);
+      el('gpsSpeedUnit').textContent = unit;
+      el('tSpeedU').textContent = unit;
+      el('gTopU').textContent = unit;
+      el('gTop').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
+      el('gMaxG').textContent = (s.gps_max_g_x100 / 100).toFixed(1);
+      el('g030').textContent = s.gps_best030_x100 ? (s.gps_best030_x100 / 100).toFixed(2) : '--';
+      const dm = s.gps_dist_m;
+      el('gDist').textContent = dm >= 1000 ? (dm / 1000).toFixed(2) : dm;
+      el('gDistU').textContent = dm >= 1000 ? 'km' : 'm';
+      el('gMov').textContent = fmtMoving(s.gps_moving_s);
+      el('gRuns').textContent = s.gps_runs;
+      el('gpsStatus').textContent =
+        !s.gps_seen ? (s.gps_ready ? 'No response - check wiring' : 'Starting GPS…')
+                    : (s.gps_fix ? 'GPS fix · ' + s.gps_sats + ' sats · ' + s.gps_rate_hz + ' Hz'
+                                 : 'Acquiring…');
+      if (s.gps_seen && !portHintDone) {
+        portHintDone = true;
+        applyPortMode();
+      }
+    }
   }).catch(() => {});
 }
 get('/api/version').then(r => { if (r.version) el('ver').textContent = 'fw: ' + shortVer(r.version); });

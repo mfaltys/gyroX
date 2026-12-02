@@ -72,6 +72,12 @@ esp_err_t config_load(void)
     s_cfg.leds_color = (uint32_t)v;
     if (nvs_get_i32(handle, CFG_LEDS_BRIGHT, &v) != ESP_OK) { v = DEF_LEDS_BRIGHT; dirty = true; }
     s_cfg.leds_bright = v;
+    if (nvs_get_i32(handle, CFG_XTRA_MODE, &v) != ESP_OK) { v = DEF_XTRA_MODE; dirty = true; }
+    s_cfg.xtra_mode = v;
+    if (nvs_get_i32(handle, CFG_XTRA_PIN, &v) != ESP_OK) { v = DEF_XTRA_PIN; dirty = true; }
+    s_cfg.xtra_pin = v;
+    if (nvs_get_i32(handle, CFG_GPS_UNITS, &v) != ESP_OK) { v = DEF_GPS_UNITS; dirty = true; }
+    s_cfg.gps_units = v;
 
     sz = sizeof(s_cfg.gyro_z_offset);
     if (nvs_get_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, &sz) != ESP_OK) {
@@ -105,6 +111,9 @@ esp_err_t config_load(void)
         nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
         nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
         nvs_set_i32(handle, CFG_LEDS_BRIGHT, s_cfg.leds_bright);
+        nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
+        nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
+        nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
         nvs_set_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, sizeof(s_cfg.gyro_z_offset));
         nvs_set_str(handle, CFG_DEVICE_NAME, s_cfg.device_name);
         nvs_commit(handle);
@@ -146,6 +155,12 @@ esp_err_t config_save(void)
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_BRIGHT, s_cfg.leds_bright);
+    /* Port settings persist with the rest of the config; GPS session stats
+     * are deliberately NOT written here - gps.c owns their NVS keys and
+     * flushes them on its own schedule (run end / 60 s dirty timer). */
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
     if (ret == ESP_OK) ret = nvs_set_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, sizeof(s_cfg.gyro_z_offset));
     if (ret == ESP_OK) ret = nvs_set_str(handle, CFG_DEVICE_NAME, s_cfg.device_name);
 
@@ -183,6 +198,9 @@ void config_apply_defaults(void)
     s_cfg.leds_on = DEF_LEDS_ON;
     s_cfg.leds_color = DEF_LEDS_COLOR;
     s_cfg.leds_bright = DEF_LEDS_BRIGHT;
+    s_cfg.xtra_mode = DEF_XTRA_MODE;
+    s_cfg.xtra_pin = DEF_XTRA_PIN;
+    s_cfg.gps_units = DEF_GPS_UNITS;
     s_cfg.device_name[0] = '\0';
 }
 
@@ -219,6 +237,13 @@ esp_err_t config_set_from_json(cJSON *root)
     UPDATE_I32(CFG_PROFILE, profile, 0, 3);
     UPDATE_I32(CFG_LEDS_ON, leds_on, 0, 1);
     UPDATE_I32(CFG_LEDS_BRIGHT, leds_bright, 0, 100);
+    /* Port: mode 3 (throttle) is reserved and not accepted until it exists.
+     * xtra_pin is only range-clamped here - semantic validation (strap pins,
+     * console pins, in-use pins) happens in the port layer, which can reject
+     * the change and leave the previously running configuration in place. */
+    UPDATE_I32(CFG_XTRA_MODE, xtra_mode, 0, 2);
+    UPDATE_I32(CFG_XTRA_PIN, xtra_pin, 0, 45);
+    UPDATE_I32(CFG_GPS_UNITS, gps_units, 0, 1);
 
 #undef UPDATE_I32
 

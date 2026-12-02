@@ -4,7 +4,8 @@
 #include "mixing.h"
 #include "pwm_in.h"
 #include "servo.h"
-#include "leds.h"
+#include "port.h"
+#include "gps.h"
 #include "ble.h"
 
 #include <string.h>
@@ -338,6 +339,7 @@ static esp_err_t gyro_post_handler(httpd_req_t *req)
 static esp_err_t state_get_handler(httpd_req_t *req)
 {
     const mixing_state_t *m = mixing_get_state();
+    const port_mode_t port_mode = port_get_mode();
     cJSON *r = cJSON_CreateObject();
     cJSON_AddNumberToObject(r, "rx", m->rx);
     cJSON_AddNumberToObject(r, "rate_z", m->rate_z);
@@ -356,6 +358,26 @@ static esp_err_t state_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "servo_center_us", s_cfg.servo_center_us);
     cJSON_AddNumberToObject(r, "servo_max_us", s_cfg.servo_max_us);
     cJSON_AddNumberToObject(r, "hold_p", s_cfg.hold_p);
+    /* expansion port */
+    cJSON_AddNumberToObject(r, "port_mode", (int)port_mode);
+    cJSON_AddNumberToObject(r, "port_pin", port_get_pin());
+    cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
+    if (port_mode == PORT_GPS) {
+        const gps_live_t *g = gps_get_live();
+        cJSON_AddBoolToObject(r, "gps_seen", g->seen);
+        cJSON_AddBoolToObject(r, "gps_ready", g->ready);
+        cJSON_AddBoolToObject(r, "gps_fix", g->fix);
+        cJSON_AddNumberToObject(r, "gps_sats", g->sats);
+        cJSON_AddNumberToObject(r, "gps_rate_hz", g->rate_hz);
+        cJSON_AddNumberToObject(r, "gps_speed_x10", g->speed_kmh_x10);
+        cJSON_AddNumberToObject(r, "gps_max_spd_x10", s_cfg.gps_max_spd);
+        cJSON_AddNumberToObject(r, "gps_max_g_x100", s_cfg.gps_max_g);
+        cJSON_AddNumberToObject(r, "gps_max_g_kph_x10", s_cfg.gps_max_g_kph);
+        cJSON_AddNumberToObject(r, "gps_dist_m", s_cfg.gps_dist);
+        cJSON_AddNumberToObject(r, "gps_moving_s", s_cfg.gps_moving);
+        cJSON_AddNumberToObject(r, "gps_best030_x100", s_cfg.gps_030);
+        cJSON_AddNumberToObject(r, "gps_runs", s_cfg.gps_runs);
+    }
     cJSON_AddBoolToObject(r, "ap", true);
     return json_reply(req, r);
 }
@@ -381,6 +403,9 @@ static esp_err_t config_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
     cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
     cJSON_AddNumberToObject(r, "leds_bright", s_cfg.leds_bright);
+    cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
+    cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
+    cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
     cJSON_AddStringToObject(r, "device_name", s_cfg.device_name);
     return json_reply(req, r);
 }
@@ -412,6 +437,10 @@ static esp_err_t config_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    /* Capture the running port config BEFORE the JSON merge mutates s_cfg,
+     * so a rejected pin/mode can be reverted to what was actually running. */
+    const int32_t prev_mode = s_cfg.xtra_mode;
+    const int32_t prev_pin = s_cfg.xtra_pin;
     esp_err_t err = config_set_from_json(root);
     cJSON_Delete(root);
     if (err != ESP_OK) {
@@ -419,7 +448,15 @@ static esp_err_t config_post_handler(httpd_req_t *req)
     }
     /* Apply settings that take effect live (no reboot needed) */
     gyro_apply_sensor_config();
-    leds_apply();
+    if (port_apply() != ESP_OK) {
+        /* Rejected pin/mode combination: revert so NVS matches the port
+         * that is still running, and tell the user why. */
+        s_cfg.xtra_mode = prev_mode;
+        s_cfg.xtra_pin = prev_pin;
+        config_save();
+        port_apply();
+        return json_err(req, port_last_error());
+    }
     return json_ok(req);
 }
 
@@ -437,6 +474,13 @@ static esp_err_t calibrate_post_handler(httpd_req_t *req)
 static esp_err_t reset_heading_post_handler(httpd_req_t *req)
 {
     mixing_reset_heading();
+    return json_ok(req);
+}
+
+/* ---------- /api/gps_reset: zero the session stats ---------- */
+static esp_err_t gps_reset_post_handler(httpd_req_t *req)
+{
+    gps_reset_session();
     return json_ok(req);
 }
 
@@ -544,6 +588,7 @@ static const uri_map_t s_uris[] = {
     { "/api/gyro",            HTTP_POST,   gyro_post_handler },
     { "/api/calibrate",       HTTP_POST,   calibrate_post_handler },
     { "/api/reset_heading",   HTTP_POST,   reset_heading_post_handler },
+    { "/api/gps_reset",       HTTP_POST,   gps_reset_post_handler },
     { "/api/version",         HTTP_GET,    version_get_handler },
     { "/api/ota",             HTTP_POST,   ota_post_handler },
 };

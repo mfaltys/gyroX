@@ -81,6 +81,23 @@
 #define DEF_LEDS_COLOR     0xFF0000 /* packed 0xRRGGBB                           */
 #define DEF_LEDS_BRIGHT    100      /* 0..100 percent                            */
 
+/* ------------------------ Port (XTRA CH) ------------------------ */
+/* One shared IO whose function the user selects in the web UI - see
+ * port_implementation.md. Mode 3 (throttle) is reserved, not implemented. */
+#define PORT_MODE_OFF       0
+#define PORT_MODE_LIGHTS    1
+#define PORT_MODE_GPS       2
+#define PORT_MODE_THROTTLE  3   /* reserved */
+
+#define DEF_XTRA_MODE   PORT_MODE_LIGHTS  /* feature parity: LEDs as today */
+#define DEF_XTRA_PIN    GPIO_LED_DATA     /* C3: the factory LED pin (D6)  */
+#define DEF_GPS_UNITS   1                 /* 0 = km/h, 1 = mph             */
+
+/* GPS run-history ring: 20 runs x 6 bytes, one NVS blob */
+#define GPS_HIST_ENTRIES      20
+#define GPS_HIST_ENTRY_BYTES  6
+#define GPS_HIST_BYTES        (GPS_HIST_ENTRIES * GPS_HIST_ENTRY_BYTES)
+
 /* ------------------- NVS config keys ------------------- */
 #define CFG_VERSION          "cfg_ver"        /* int32  */
 #define CFG_GYRO_GAIN        "gyro_gain"      /* int32  x10  (correction per 100 deg/s) */
@@ -101,6 +118,20 @@
 #define CFG_LEDS_COLOR       "leds_color"     /* int32  packed 0xRRGGBB                 */
 #define CFG_LEDS_BRIGHT      "leds_bright"    /* int32  0..100 percent                  */
 #define CFG_DEVICE_NAME      "dev_name"       /* string, max 20 chars (BLE + AP name)   */
+#define CFG_XTRA_MODE        "xtra_mode"      /* int32  PORT_MODE_x                     */
+#define CFG_XTRA_PIN         "xtra_pin"       /* int32  port GPIO (dev-only setting)    */
+#define CFG_GPS_UNITS        "gps_units"      /* int32  0 km/h, 1 mph                   */
+/* Session stats below are owned by gps.c (RAM live, NVS flushed by gps.c -
+ * deliberately NOT part of config_save() so stats don't rewrite on every Save). */
+#define CFG_GPS_MAX_SPD      "gps_max_spd"    /* int32  top speed, km/h x10             */
+#define CFG_GPS_MAX_G        "gps_max_g"      /* int32  max dynamic G, x100             */
+#define CFG_GPS_MAX_G_KPH    "gps_max_g_kph"  /* int32  speed at max G, km/h x10        */
+#define CFG_GPS_DIST         "gps_dist"       /* int32  distance, meters                */
+#define CFG_GPS_MOVING       "gps_moving"     /* int32  moving time, seconds            */
+#define CFG_GPS_030          "gps_030"        /* int32  best 0-30 mph, x100 s (0=none)  */
+#define CFG_GPS_RUNS         "gps_runs"       /* int32  completed run count             */
+#define CFG_GPS_HIST         "gps_hist"       /* blob   last-20 run summaries           */
+#define CFG_GPS_HIST_N       "gps_hist_n"     /* int32  valid history entries           */
 
 /* ------------------- Compile-time defaults ------------------- */
 #define DEF_CFG_VERSION          1
@@ -135,6 +166,19 @@ typedef struct {
     int32_t leds_on;         /* 0/1 */
     uint32_t leds_color;     /* packed 0xRRGGBB */
     int32_t leds_bright;     /* 0..100 percent */
+    int32_t xtra_mode;       /* port function: PORT_MODE_x            */
+    int32_t xtra_pin;        /* port GPIO (temporary dev setting)     */
+    int32_t gps_units;       /* 0 = km/h, 1 = mph                     */
+    /* GPS session stats - written by gps.c, read by the web/BLE state view */
+    int32_t gps_max_spd;     /* top speed, km/h x10                   */
+    int32_t gps_max_g;       /* max dynamic G, x100 (0 = none yet)    */
+    int32_t gps_max_g_kph;   /* speed when max G latched, km/h x10    */
+    int32_t gps_dist;        /* distance, meters                      */
+    int32_t gps_moving;      /* moving time, seconds                  */
+    int32_t gps_030;         /* best 0-30 mph, x100 s (0 = none yet)  */
+    int32_t gps_runs;        /* completed runs                        */
+    uint8_t gps_hist[GPS_HIST_BYTES]; /* ring of run summaries        */
+    int32_t gps_hist_n;      /* valid entries in gps_hist (0..20)     */
     char    device_name[21]; /* BLE name; AP = gyroX-<name>     */
 } gyrox_config_t;
 

@@ -22,5 +22,6 @@ esp_err_t gyro_calibrate(int samples);      /* keep car still; stores zero-rate 
 void gyro_reset_heading(float heading);
 float gyro_get_heading(void);
 float gyro_get_rate_z(void);
+float gyro_accel_g(void);       /* |a| in g from the latest read (0 without IMU) */
 
 #endif /* GYROX_GYRO_H */

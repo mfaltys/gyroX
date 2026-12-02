@@ -15,12 +15,13 @@ static const char *TAG = "GYRO";
 #define REG_PWR_MGMT_1  0x6B
 #define REG_CONFIG      0x1A   /* DLPF */
 #define REG_GYRO_CONFIG 0x1B   /* +/- 250 deg/s */
-#define REG_ACCEL_CONFIG 0x1C  /* +/- 2 g */
+#define REG_ACCEL_CONFIG 0x1C  /* +/- 16 g */
 #define REG_ACCEL_XOUT_H 0x3B
 
-/* +/- 2 g -> 16384 LSB per g. Gyro sensitivity is derived at runtime from the
- * configured full-scale range (s_cfg.gyro_fs), see s_lsb_per_deg below. */
-#define ACCEL_LSB_PER_G 16384.0f
+/* +/- 16 g (AFS_SEL = 3) -> 2048 LSB per g: enough headroom that hard landing
+ * spikes don't clip the max-G capture. Gyro sensitivity is derived at runtime
+ * from the configured full-scale range (s_cfg.gyro_fs), see s_lsb_per_deg. */
+#define ACCEL_LSB_PER_G 2048.0f
 
 /* Register encodings for the user-selectable advanced sensor settings */
 static const struct { int hz; uint8_t code; } s_dlpf_map[] = {
@@ -52,6 +53,7 @@ static bool s_gyro_present = false;
 static float s_lsb_per_deg = 131.0f;    /* recomputed from s_cfg.gyro_fs at init */
 static float s_gx_off = 0.0f, s_gy_off = 0.0f, s_gz_off = 0.0f;
 static float s_heading = 0.0f;
+static float s_accel_g = 0.0f;          /* |a| magnitude from the latest read */
 static int64_t s_last_read_us = 0;
 
 static esp_err_t i2c_write_reg(uint8_t reg, uint8_t data)
@@ -173,7 +175,7 @@ esp_err_t gyro_init(void)
 
     i2c_write_reg(REG_PWR_MGMT_1, 0x00);           /* wake up, internal 8 MHz clock */
     vTaskDelay(pdMS_TO_TICKS(10));
-    i2c_write_reg(REG_ACCEL_CONFIG, 0x00);         /* +/- 2 g */
+    i2c_write_reg(REG_ACCEL_CONFIG, 0x18);         /* +/- 16 g (AFS_SEL = 3) */
     gyro_apply_sensor_config();                    /* DLPF + range from s_cfg */
     vTaskDelay(pdMS_TO_TICKS(20));
 
@@ -223,6 +225,7 @@ esp_err_t gyro_read(gyro_reading_t *out)
     out->ax = s16(buf + 0) / ACCEL_LSB_PER_G;
     out->ay = s16(buf + 2) / ACCEL_LSB_PER_G;
     out->az = s16(buf + 4) / ACCEL_LSB_PER_G;
+    s_accel_g = sqrtf(out->ax * out->ax + out->ay * out->ay + out->az * out->az);
     out->temp_c = s16(buf + 6) / 340.0f + 36.53f;
 
     out->gx = s16(buf + 8) / s_lsb_per_deg - s_gx_off;
@@ -281,4 +284,12 @@ float gyro_get_rate_z(void)
         return r.rate_z;
     }
     return 0.0f;
+}
+
+/* Total acceleration magnitude in g from the most recent sensor read. The
+ * 100 Hz mixer loop refreshes it as a side effect of gyro_read(), so callers
+ * (gps.c max-G capture) just sample this for free. 0.0 when no IMU present. */
+float gyro_accel_g(void)
+{
+    return s_accel_g;
 }

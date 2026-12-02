@@ -19,7 +19,8 @@
 #include "config.h"
 #include "gyro.h"
 #include "mixing.h"
-#include "leds.h"
+#include "port.h"
+#include "gps.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -251,6 +252,9 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
                 cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
                 cJSON_AddNumberToObject(r, "leds_bright", s_cfg.leds_bright);
+                cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
+                cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
+                cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
                 cJSON_AddStringToObject(r, "device_name", s_cfg.device_name);
                 char *json = cJSON_PrintUnformatted(r);
                 cJSON_Delete(r);
@@ -262,11 +266,25 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             }
 
             if (strcmp(cmd_s, "set_config") == 0) {
+                const int32_t prev_mode = s_cfg.xtra_mode;
+                const int32_t prev_pin = s_cfg.xtra_pin;
                 esp_err_t err = config_set_from_json(root);
                 cJSON_Delete(root);
                 if (err == ESP_OK) {
                     gyro_apply_sensor_config();
-                    leds_apply();
+                    if (port_apply() != ESP_OK) {
+                        /* Rejected pin/mode: revert so NVS matches the port
+                         * that is still running, and say why. */
+                        s_cfg.xtra_mode = prev_mode;
+                        s_cfg.xtra_pin = prev_pin;
+                        config_save();
+                        port_apply();
+                        char resp[160];
+                        snprintf(resp, sizeof(resp),
+                                 "{\"error\":\"%s\"}", port_last_error());
+                        notify_json(conn_handle, chr_cfg_handle, resp);
+                        return 0;
+                    }
                     /* Keep the GAP-read name in sync without a reboot; the
                      * advertisement rebuilds from s_cfg on next advertise. */
                     ble_svc_gap_device_name_set(s_cfg.device_name[0] ? s_cfg.device_name : WEB_AP_SSID);
@@ -324,6 +342,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             if (strcmp(cmd_s, "get_state") == 0) {
                 cJSON_Delete(root);
                 const mixing_state_t *m = mixing_get_state();
+                const port_mode_t port_mode = port_get_mode();
                 cJSON *r = cJSON_CreateObject();
                 cJSON_AddNumberToObject(r, "rx", m->rx);
                 cJSON_AddNumberToObject(r, "rate_z", m->rate_z);
@@ -332,6 +351,26 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 cJSON_AddBoolToObject(r, "rx_valid", m->rx_valid);
                 cJSON_AddBoolToObject(r, "gyro_ready", m->gyro_ready);
                 cJSON_AddBoolToObject(r, "gyro_on", m->gyro_on);
+                /* Expansion port + GPS snapshot (same fields as /api/state) */
+                cJSON_AddNumberToObject(r, "port_mode", (int)port_mode);
+                cJSON_AddNumberToObject(r, "port_pin", port_get_pin());
+                cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
+                if (port_mode == PORT_GPS) {
+                    const gps_live_t *g = gps_get_live();
+                    cJSON_AddBoolToObject(r, "gps_seen", g->seen);
+                    cJSON_AddBoolToObject(r, "gps_ready", g->ready);
+                    cJSON_AddBoolToObject(r, "gps_fix", g->fix);
+                    cJSON_AddNumberToObject(r, "gps_sats", g->sats);
+                    cJSON_AddNumberToObject(r, "gps_rate_hz", g->rate_hz);
+                    cJSON_AddNumberToObject(r, "gps_speed_x10", g->speed_kmh_x10);
+                    cJSON_AddNumberToObject(r, "gps_max_spd_x10", s_cfg.gps_max_spd);
+                    cJSON_AddNumberToObject(r, "gps_max_g_x100", s_cfg.gps_max_g);
+                    cJSON_AddNumberToObject(r, "gps_max_g_kph_x10", s_cfg.gps_max_g_kph);
+                    cJSON_AddNumberToObject(r, "gps_dist_m", s_cfg.gps_dist);
+                    cJSON_AddNumberToObject(r, "gps_moving_s", s_cfg.gps_moving);
+                    cJSON_AddNumberToObject(r, "gps_best030_x100", s_cfg.gps_030);
+                    cJSON_AddNumberToObject(r, "gps_runs", s_cfg.gps_runs);
+                }
                 char *json = cJSON_PrintUnformatted(r);
                 if (json) {
                     notify_json(conn_handle, chr_cfg_handle, json);

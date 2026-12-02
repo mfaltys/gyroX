@@ -5,6 +5,7 @@
 #include <esp_log.h>
 #include <esp_err.h>
 #include <driver/rmt_tx.h>
+#include <driver/gpio.h>
 
 static const char *TAG = "LEDS";
 
@@ -13,6 +14,7 @@ static const char *TAG = "LEDS";
 
 static rmt_channel_handle_t s_chan = NULL;
 static rmt_encoder_handle_t s_copy_enc = NULL;
+static gpio_num_t s_pin = GPIO_NUM_NC;
 
 /* One continuous frame: LED_COUNT * 24 data bits (GRB, MSB first) + one long
  * latch. The RMT driver streams payloads larger than the channel's 48-symbol
@@ -59,13 +61,14 @@ static esp_err_t push_frame(void)
     return err;
 }
 
-void leds_init(void)
+void leds_init(gpio_num_t pin)
 {
     if (s_chan) {
         return;
     }
+    s_pin = pin;
     rmt_tx_channel_config_t tx_cfg = {
-        .gpio_num = GPIO_LED_DATA,
+        .gpio_num = pin,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = LED_RMT_HZ,
         .mem_block_symbols = 48,      /* SOC_RMT_MEM_WORDS_PER_CHANNEL on esp32c3 */
@@ -90,7 +93,7 @@ void leds_init(void)
     }
 
     leds_apply();
-    ESP_LOGI(TAG, "LED rail: %d WS2812B on GPIO %d", LED_COUNT, (int)GPIO_LED_DATA);
+    ESP_LOGI(TAG, "LED rail: %d WS2812B on GPIO %d", LED_COUNT, (int)pin);
 }
 
 void leds_apply(void)
@@ -111,4 +114,27 @@ void leds_apply(void)
     if (push_frame() != ESP_OK) {
         ESP_LOGW(TAG, "LED frame transmit failed");
     }
+}
+
+void leds_deinit(void)
+{
+    if (!s_chan) {
+        return;
+    }
+    rmt_disable(s_chan);
+    if (s_copy_enc) {
+        rmt_del_encoder(s_copy_enc);
+        s_copy_enc = NULL;
+    }
+    rmt_del_channel(s_chan);
+    s_chan = NULL;
+    /* Hand the pad back as a plain input so the port layer can park it or
+     * hand it to the next driver cleanly. */
+    gpio_reset_pin(s_pin);
+    s_pin = GPIO_NUM_NC;
+}
+
+bool leds_ready(void)
+{
+    return s_chan != NULL;
 }

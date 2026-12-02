@@ -144,6 +144,9 @@ function setConnectedUI(on) {
   el('btnDeadUp').disabled = !on;
   el('btnBrightDn').disabled = !on;
   el('btnBrightUp').disabled = !on;
+  el('btnPortRefresh').disabled = !on;
+  el('mPortMode').disabled = !on;
+  el('btnSavePin').disabled = !on;
   el('btnRollback').disabled = !on;
   el('btnSaveName').disabled = !on;
   /* The gyro switch only appears once there is something to control. */
@@ -679,6 +682,8 @@ function applyCfg(c) {
   el('vLedsColor').textContent = hexc;
   el('mLedsBright').value = (c.leds_bright === undefined ? 100 : c.leds_bright);
   el('vBright').textContent = el('mLedsBright').value;
+  el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
+  el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
   el('fDevName').value = c.device_name || '';
 }
 
@@ -974,6 +979,8 @@ async function loadOtaVersions() {
 
 function updateOtaStatus() {
   const btn = el('btnOta');
+  const row = el('otaBtnRow');   /* hide the whole row with the button - a
+                                  * visible empty row hover-highlights as junk */
   const box = el('otaBox');
   const latest = releases[0];
   el('otaLatest').textContent = latest ? latest.tag : '-';
@@ -988,13 +995,13 @@ function updateOtaStatus() {
   if (!connected) {
     box.className = 'ota-box';
     el('otaState').textContent = 'Connect to check for updates.';
-    btn.style.display = 'none';
+    row.style.display = 'none';
     return;
   }
   if (!latest || !sel) {
     box.className = 'ota-box';
     el('otaState').textContent = 'No releases published yet.';
-    btn.style.display = 'none';
+    row.style.display = 'none';
     return;
   }
 
@@ -1029,7 +1036,8 @@ function updateOtaStatus() {
     btn.textContent = 'Flash ' + sel.tag;
     actionable = true;
   }
-  btn.style.display = actionable ? '' : 'none';
+  btn.style.display = '';
+  row.style.display = actionable ? '' : 'none';
   btn.disabled = !connected || !actionable;
 }
 
@@ -1136,6 +1144,7 @@ async function otaUpload() {
 
   otaBusy = true;
   el('btnOta').disabled = true;
+  el('otaProgress').style.display = '';   /* the bar only exists while flashing */
   el('otaBar').style.width = '0%';
   el('otaMsg').textContent = 'Starting… keep this tab open!';
 
@@ -1190,6 +1199,7 @@ async function otaUpload() {
   } finally {
     otaBusy = false;
     el('btnOta').disabled = !connected;
+    el('otaProgress').style.display = 'none';
     updateOtaStatus();
   }
 }
@@ -1219,6 +1229,63 @@ async function refreshState() {
   setStatus((s.rx_valid ? 'RX OK' : 'NO RX!') + '  ·  gyro ' + (s.gyro_ready ? 'OK' : '---') +
             (s.gyro_on ? '' : '  ·  OFF'),
             s.rx_valid ? '' : 'err');
+  /* Port tab rides the same snapshot (firmware without the port feature
+   * simply omits port_mode - the panel then keeps its "-" placeholder). */
+  if (s.port_mode !== undefined) applyPortState(s);
+}
+
+/* ------------------ Port tab (snapshot read-only) ------------------ */
+/* The car keeps the records; this view pulls them with the same one-shot
+ * get_state snapshot the Drive tab uses - on connect and via the Refresh
+ * button. No continuous polling, no TTS (out of BLE range mid-run by
+ * design); mode switching lives on the AP web UI. */
+const PORT_FN_NAMES = ['Off', 'Lights', 'GPS speed'];
+
+function fmtSpeed(x10, units) {
+  const kmh = x10 / 10;
+  return units === 1 ? kmh / 1.609344 : kmh;
+}
+function fmtMoving(s) {
+  const m = Math.floor(s / 60), ss = s % 60;
+  return m + ':' + String(ss).padStart(2, '0');
+}
+function applyPortState(s) {
+  const m = Number(s.port_mode === undefined ? 1 : s.port_mode);
+  /* The select mirrors the RUNNING port mode from get_state - after a
+   * rejected change the device reverts, and this snaps the picker back. */
+  el('mPortMode').value = String(m);
+  el('portLights').style.display = m === 1 ? '' : 'none';
+  el('portGps').style.display = m === 2 ? '' : 'none';
+  const h = el('portHint');
+  if ((m === 0 || m === 1) && Number(s.port_pin) === 21) {
+    /* C3 factory pin: it is the console TX, so it can drive Lights only.
+     * Say so BEFORE the user tries to select GPS and bounces off. */
+    h.textContent = 'This port is on GPIO 21 - the factory LED pin, which is also the console TX, so it can drive Lights only. To use GPS: set Advanced → Port pin to 3, 4 or 5, wire the GPS to that pin, then switch the function here.';
+    h.style.display = '';
+    return;
+  }
+  h.textContent = m === 1 ? 'Lights mode - the LED rail lives on the port SIG pin (5 V + GND from the header).' : '';
+  h.style.display = m === 1 ? '' : 'none';
+
+  if (m === 2 && s.gps_speed_x10 !== undefined) {
+    const u = Number(s.gps_units === undefined ? 1 : s.gps_units);
+    const unit = u === 1 ? 'mph' : 'km/h';
+    el('gpsSpeed').textContent = fmtSpeed(s.gps_speed_x10, u).toFixed(1);
+    el('gpsSpeedUnit').textContent = unit;
+    el('gTopU').textContent = unit;
+    el('gTop').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
+    el('gMaxG').textContent = (s.gps_max_g_x100 / 100).toFixed(1);
+    el('g030').textContent = s.gps_best030_x100 ? (s.gps_best030_x100 / 100).toFixed(2) : '--';
+    const dm = s.gps_dist_m;
+    el('gDist').textContent = dm >= 1000 ? (dm / 1000).toFixed(2) : dm;
+    el('gDistU').textContent = dm >= 1000 ? 'km' : 'm';
+    el('gMov').textContent = fmtMoving(s.gps_moving_s);
+    el('gRuns').textContent = s.gps_runs;
+    el('gpsStatus').textContent =
+      !s.gps_seen ? (s.gps_ready ? 'No response - check wiring' : 'Starting GPS…')
+                  : (s.gps_fix ? 'GPS fix · ' + s.gps_sats + ' sats · ' + s.gps_rate_hz + ' Hz'
+                               : 'Acquiring…');
+  }
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -1237,14 +1304,53 @@ el('btnTrimDn').addEventListener('click', () => bumpSlider('mTrim', -1));
 el('btnTrimUp').addEventListener('click', () => bumpSlider('mTrim', 1));
 el('btnBrightDn').addEventListener('click', () => bumpSlider('mLedsBright', -1));
 el('btnBrightUp').addEventListener('click', () => bumpSlider('mLedsBright', 1));
+el('btnPortRefresh').addEventListener('click', async () => {
+  try {
+    await refreshState();   /* one get_state snapshot refreshes Drive + Port */
+    log('Port state refreshed', 'ok');
+  } catch (e) {
+    log('Refresh failed: ' + e.message, 'err');
+  }
+});
+el('mPortMode').addEventListener('change', async () => {
+  const m = Number(el('mPortMode').value);
+  try {
+    const r = await sendCommand({ cmd: 'set_config', xtra_mode: m });
+    if (!r.ok) throw new Error(r.error || 'rejected');
+    log('Port set to ' + PORT_FN_NAMES[m], 'ok');
+    el('portMsg').textContent = 'Port set to ' + PORT_FN_NAMES[m];
+    setTimeout(() => { el('portMsg').textContent = ''; }, 2000);
+  } catch (e) {
+    log('Rejected: ' + e.message, 'err');
+    el('portMsg').textContent = 'Rejected: ' + e.message;
+    loadCfg();   /* restore the select to what actually runs */
+  }
+  try { await refreshState(); } catch (_) { /* panel syncs on next snapshot */ }
+});
+el('btnSavePin').addEventListener('click', async () => {
+  const v = parseInt(el('mPortPin').value, 10);
+  if (isNaN(v)) { el('portPinMsg').textContent = 'Enter a GPIO number (e.g. 21)'; return; }
+  try {
+    const r = await sendCommand({ cmd: 'set_config', xtra_pin: v });
+    if (!r.ok) throw new Error(r.error || 'rejected');
+    el('portPinMsg').textContent = 'Port pin set to GPIO ' + v;
+    setTimeout(() => { el('portPinMsg').textContent = ''; }, 2500);
+    log('Port pin set to GPIO ' + v, 'ok');
+  } catch (e) {
+    log('Rejected: ' + e.message, 'err');
+    el('portPinMsg').textContent = 'Rejected: ' + e.message;
+    loadCfg();
+  }
+  try { await refreshState(); } catch (_) {}
+});
 el('btnOta').addEventListener('click', otaUpload);
 el('btnFlashVersion').addEventListener('click', otaUpload);
 el('btnSaveName').addEventListener('click', saveDeviceName);
-el('otaVersion').addEventListener('change', updateOtaStatus);
-el('btnRollback').addEventListener('click', rollbackNow);
 el('mDlpf').addEventListener('change', (e) => saveAdvField('gyro_dlpf', e.target, 'Gyro filter'));
 el('mFs').addEventListener('change', (e) => saveAdvField('gyro_fs', e.target, 'Gyro range'));
 el('swGyro').addEventListener('change', (e) => toggleGyro(e.target.checked));
+el('otaVersion').addEventListener('change', updateOtaStatus);
+el('btnRollback').addEventListener('click', rollbackNow);
 
 /* Lap Timer event listeners */
 el('btnLapConn').addEventListener('click', connectLapTimer);

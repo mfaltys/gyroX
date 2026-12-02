@@ -28,7 +28,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="drive" role="tab" aria-selected="true">Drive</button>
-    <button class="tab" data-tab="leds" role="tab" aria-selected="false">LEDs</button>
+    <button class="tab" data-tab="port" role="tab" aria-selected="false">Port</button>
     <button class="tab" data-tab="advanced" role="tab" aria-selected="false">Advanced</button>
     <button class="tab" data-tab="laptimer" role="tab" aria-selected="false">Lap Timer</button>
   </nav>
@@ -106,21 +106,50 @@
     </section>
 
 
-    <section class="tabpanel" id="tab-leds" role="tabpanel">
+    <section class="tabpanel" id="tab-port" role="tabpanel">
       <div class="row">
-        <label>Power</label>
-        <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
+        <label>Port function</label>
+        <select id="mPortMode">
+          <option value="0">Off</option>
+          <option value="1">Lights</option>
+          <option value="2">GPS speed</option>
+        </select>
       </div>
-      <div class="row">
-        <label>Color</label>
-        <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+      <div id="portMsg" class="msg"></div>
+      <div id="portHint" class="hint" style="display:none"></div>
+
+      <div id="portLights">
+        <div class="row">
+          <label>Power</label>
+          <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
+        </div>
+        <div class="row">
+          <label>Color</label>
+          <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+        </div>
+        <div class="row">
+          <label>Brightness</label>
+          <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
+          <input type="range" id="mLedsBright" min="0" max="100">
+          <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
+          <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+        </div>
       </div>
-      <div class="row">
-        <label>Brightness</label>
-        <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
-        <input type="range" id="mLedsBright" min="0" max="100">
-        <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
-        <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+
+      <div id="portGps" style="display:none">
+        <div class="gps-speed"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
+        <div id="gpsStatus" class="msg" style="text-align:center;">Connect to read GPS state</div>
+        <div class="tel-grid">
+          <div class="tel-item"><div class="tel-label">Top speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
+          <div class="tel-item"><div class="tel-label">Max G</div><div class="tel-val" id="gMaxG">0.0</div><div class="tel-unit">G</div></div>
+          <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
+          <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
+          <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
+          <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
+        </div>
+        <div class="row act" style="margin-top:10px;">
+          <button id="btnPortRefresh" class="btn-full">Refresh</button>
+        </div>
       </div>
     </section>
 
@@ -143,11 +172,13 @@
           <option value="2000">±2000 °/s</option>
         </select>
       </div>
-      <div class="row plain">
+      <div class="row">
         <label>Gyro zero offset (°/s)</label>
-        <span id="mGzoff" class="value">-</span>
+        <span class="ver-line">
+          <span id="mGzoff" class="value">-</span>
+          <button id="btnCal" class="btn-mini" title="Keep the car completely still while calibrating">Calibrate</button>
+        </span>
       </div>
-      <div class="row"><button id="btnCal" class="btn-full">Calibrate gyro (car still!)</button></div>
       <div id="calMsg" class="msg"></div>
 
       <div class="sep">Device name</div>
@@ -159,14 +190,24 @@
         </span>
       </div>
 
+      <div class="sep">Port (dev)</div>
+      <div class="row">
+        <label>Port pin (GPIO)</label>
+        <span class="ver-line">
+          <input type="text" id="mPortPin" class="num" inputmode="numeric" placeholder="21">
+          <button id="btnSavePin" class="btn-mini">Save</button>
+        </span>
+      </div>
+      <div id="portPinMsg" class="msg"></div>
+
       <div class="sep">Firmware update (OTA)</div>
       <div class="ota-box" id="otaBox">
         <div class="row plain"><label>Current</label><span id="otaInstalled" class="value">-</span></div>
         <div class="row plain"><label>Latest</label><span id="otaLatest" class="value">-</span></div>
         <div id="otaState" class="msg">Connect to check for updates.</div>
       </div>
-      <div class="row"><button id="btnOta" class="btn-full" disabled>Update & flash over BLE</button></div>
-      <div class="progress"><div class="fill" id="otaBar"></div></div>
+      <div class="row" id="otaBtnRow"><button id="btnOta" class="btn-full" disabled>Update & flash over BLE</button></div>
+      <div class="progress" id="otaProgress" style="display:none"><div class="fill" id="otaBar"></div></div>
       <div id="otaMsg" class="msg"></div>
 
       <div class="collapsible">
