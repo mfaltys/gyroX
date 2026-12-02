@@ -23,5 +23,6 @@ void gyro_reset_heading(float heading);
 float gyro_get_heading(void);
 float gyro_get_rate_z(void);
 float gyro_accel_g(void);       /* |a| in g from the latest read (0 without IMU) */
+void gyro_accel_snapshot(float xyz[3]);  /* X/Y/Z accel in g, latest read */
 
 #endif /* GYROX_GYRO_H */

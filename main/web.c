@@ -6,6 +6,7 @@
 #include "servo.h"
 #include "port.h"
 #include "gps.h"
+#include "leds.h"
 #include "ble.h"
 
 #include <string.h>
@@ -378,6 +379,13 @@ static esp_err_t state_get_handler(httpd_req_t *req)
         cJSON_AddNumberToObject(r, "gps_best030_x100", s_cfg.gps_030);
         cJSON_AddNumberToObject(r, "gps_runs", s_cfg.gps_runs);
     }
+    if (port_mode == PORT_LIGHTS) {
+        float fwd = leds_brake_g();
+        cJSON_AddNumberToObject(r, "light_fwd_g_x100",
+                                (int)(fwd * 100.0f + (fwd >= 0 ? 0.5f : -0.5f)));
+        cJSON_AddBoolToObject(r, "brake", leds_brake_active());
+        cJSON_AddNumberToObject(r, "light_cal", leds_cal_state());
+    }
     cJSON_AddBoolToObject(r, "ap", true);
     return json_reply(req, r);
 }
@@ -403,6 +411,18 @@ static esp_err_t config_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
     cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
     cJSON_AddNumberToObject(r, "leds_bright", s_cfg.leds_bright);
+    cJSON *za = cJSON_AddArrayToObject(r, "light_zones");
+    for (int i = 0; i < s_cfg.light_zone_n && i < LIGHT_ZONES_MAX; i++) {
+        cJSON *z = cJSON_CreateObject();
+        cJSON_AddNumberToObject(z, "role", s_cfg.light_zones[i].role);
+        cJSON_AddNumberToObject(z, "count", s_cfg.light_zones[i].count);
+        cJSON_AddNumberToObject(z, "color", (double)s_cfg.light_zones[i].color);
+        cJSON_AddNumberToObject(z, "bright", s_cfg.light_zones[i].bright);
+        cJSON_AddNumberToObject(z, "brake_bright", s_cfg.light_zones[i].brake_bright);
+        cJSON_AddItemToArray(za, z);
+    }
+    cJSON_AddNumberToObject(r, "light_brake_axis", s_cfg.light_brake_axis);
+    cJSON_AddNumberToObject(r, "light_brake_g", s_cfg.light_brake_g);
     cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
     cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
     cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
@@ -481,6 +501,26 @@ static esp_err_t reset_heading_post_handler(httpd_req_t *req)
 static esp_err_t gps_reset_post_handler(httpd_req_t *req)
 {
     gps_reset_session();
+    return json_ok(req);
+}
+
+/* ---------- /api/light_test: force the brake lights for 2 s (bench
+ * wiring check - works with master power off) ---------- */
+static esp_err_t light_test_post_handler(httpd_req_t *req)
+{
+    leds_test_brake(2000);
+    return json_ok(req);
+}
+
+/* ---------- /api/light_cal: forward-axis calibration (push the car
+ * forward during the 3 s capture window) ---------- */
+static esp_err_t light_cal_post_handler(httpd_req_t *req)
+{
+    if (port_get_mode() != PORT_LIGHTS) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Lights mode required");
+        return ESP_FAIL;
+    }
+    leds_calibrate_fwd_start();
     return json_ok(req);
 }
 
@@ -589,6 +629,8 @@ static const uri_map_t s_uris[] = {
     { "/api/calibrate",       HTTP_POST,   calibrate_post_handler },
     { "/api/reset_heading",   HTTP_POST,   reset_heading_post_handler },
     { "/api/gps_reset",       HTTP_POST,   gps_reset_post_handler },
+    { "/api/light_test",      HTTP_POST,   light_test_post_handler },
+    { "/api/light_cal",       HTTP_POST,   light_cal_post_handler },
     { "/api/version",         HTTP_GET,    version_get_handler },
     { "/api/ota",             HTTP_POST,   ota_post_handler },
 };

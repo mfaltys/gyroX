@@ -54,6 +54,7 @@ static float s_lsb_per_deg = 131.0f;    /* recomputed from s_cfg.gyro_fs at init
 static float s_gx_off = 0.0f, s_gy_off = 0.0f, s_gz_off = 0.0f;
 static float s_heading = 0.0f;
 static float s_accel_g = 0.0f;          /* |a| magnitude from the latest read */
+static float s_accel_xyz[3] = {0, 0, 0};/* axis accelerations in g, latest read */
 static int64_t s_last_read_us = 0;
 
 static esp_err_t i2c_write_reg(uint8_t reg, uint8_t data)
@@ -226,6 +227,9 @@ esp_err_t gyro_read(gyro_reading_t *out)
     out->ay = s16(buf + 2) / ACCEL_LSB_PER_G;
     out->az = s16(buf + 4) / ACCEL_LSB_PER_G;
     s_accel_g = sqrtf(out->ax * out->ax + out->ay * out->ay + out->az * out->az);
+    s_accel_xyz[0] = out->ax;
+    s_accel_xyz[1] = out->ay;
+    s_accel_xyz[2] = out->az;
     out->temp_c = s16(buf + 6) / 340.0f + 36.53f;
 
     out->gx = s16(buf + 8) / s_lsb_per_deg - s_gx_off;
@@ -292,4 +296,13 @@ float gyro_get_rate_z(void)
 float gyro_accel_g(void)
 {
     return s_accel_g;
+}
+
+/* Axis accelerations in g from the most recent sensor read (X/Y/Z, same
+ * mounting frame as the gyro axes). Consumers: lights brake detector. */
+void gyro_accel_snapshot(float xyz[3])
+{
+    xyz[0] = s_accel_xyz[0];
+    xyz[1] = s_accel_xyz[1];
+    xyz[2] = s_accel_xyz[2];
 }

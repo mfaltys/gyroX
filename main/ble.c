@@ -21,6 +21,7 @@
 #include "mixing.h"
 #include "port.h"
 #include "gps.h"
+#include "leds.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -35,6 +36,7 @@
 #include <freertos/queue.h>
 #include <nimble/nimble_port.h>
 #include <host/ble_hs.h>
+#include <host/ble_att.h>
 #include <host/ble_hs_adv.h>
 #include <host/ble_uuid.h>
 #include <host/ble_gatt.h>
@@ -136,9 +138,32 @@ static void reply_task(void *arg)
         if (xQueueReceive(s_reply_queue, &r, portMAX_DELAY) != pdTRUE) continue;
         /* Small defer so the ATT write response is emitted first. */
         vTaskDelay(pdMS_TO_TICKS(10));
-        struct os_mbuf *om = ble_hs_mbuf_from_flat(r.json, strlen(r.json));
-        if (om) {
-            ble_gatts_notify_custom(r.conn, r.attr, om);
+        /* Fragment long replies: NimBLE truncates a notify whose payload
+         * exceeds the ATT MTU, and get_config (with a zone list) is larger
+         * than one notification. The client accumulates fragments until
+         * they parse as complete JSON. Chunks stay <= 200 bytes so every
+         * mbuf fits ONE 256-byte MSYS_1 block - multi-block chains fail
+         * to allocate under memory pressure and silently drop the reply. */
+        uint16_t mtu = ble_att_mtu(r.conn);
+        size_t chunk = (mtu > 3) ? (size_t)(mtu - 3) : 20;
+        if (chunk > 200) chunk = 200;
+        size_t len = strlen(r.json);
+        if (len > chunk) {
+            ESP_LOGI(TAG, "reply %u bytes -> %u fragments", (unsigned)len, (unsigned)((len + chunk - 1) / chunk));
+        }
+        for (size_t off = 0; off < len; off += chunk) {
+            size_t n = (len - off < chunk) ? (len - off) : chunk;
+            struct os_mbuf *om = NULL;
+            for (int tries = 0; tries < 3 && om == NULL; tries++) {
+                om = ble_hs_mbuf_from_flat(r.json + off, n);
+                if (!om) vTaskDelay(pdMS_TO_TICKS(10));   /* pool exhausted - wait, retry */
+            }
+            if (om) {
+                ble_gatts_notify_custom(r.conn, r.attr, om);
+            } else {
+                ESP_LOGW(TAG, "notify fragment dropped (%u bytes at offset %u)", (unsigned)n, (unsigned)off);
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));   /* pace fragments into the host queue */
         }
         free(r.json);
     }
@@ -198,6 +223,18 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
             cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
             cJSON_AddNumberToObject(r, "leds_bright", s_cfg.leds_bright);
+            cJSON *za = cJSON_AddArrayToObject(r, "light_zones");
+            for (int i = 0; i < s_cfg.light_zone_n && i < LIGHT_ZONES_MAX; i++) {
+                cJSON *z = cJSON_CreateObject();
+                cJSON_AddNumberToObject(z, "role", s_cfg.light_zones[i].role);
+                cJSON_AddNumberToObject(z, "count", s_cfg.light_zones[i].count);
+                cJSON_AddNumberToObject(z, "color", (double)s_cfg.light_zones[i].color);
+                cJSON_AddNumberToObject(z, "bright", s_cfg.light_zones[i].bright);
+                cJSON_AddNumberToObject(z, "brake_bright", s_cfg.light_zones[i].brake_bright);
+                cJSON_AddItemToArray(za, z);
+            }
+            cJSON_AddNumberToObject(r, "light_brake_axis", s_cfg.light_brake_axis);
+            cJSON_AddNumberToObject(r, "light_brake_g", s_cfg.light_brake_g);
             cJSON_AddStringToObject(r, "device_name", s_cfg.device_name);
             char *json = cJSON_PrintUnformatted(r);
             cJSON_Delete(r);
@@ -252,6 +289,22 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
                 cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
                 cJSON_AddNumberToObject(r, "leds_bright", s_cfg.leds_bright);
+                /* Zone list - the BLE client renders its section cards from
+                 * this (the AP page reads the same list over HTTP). Without
+                 * it the client never marks its zone list as loaded and
+                 * silently omits zones from every set_config. */
+                cJSON *za = cJSON_AddArrayToObject(r, "light_zones");
+                for (int i = 0; i < s_cfg.light_zone_n && i < LIGHT_ZONES_MAX; i++) {
+                    cJSON *z = cJSON_CreateObject();
+                    cJSON_AddNumberToObject(z, "role", s_cfg.light_zones[i].role);
+                    cJSON_AddNumberToObject(z, "count", s_cfg.light_zones[i].count);
+                    cJSON_AddNumberToObject(z, "color", (double)s_cfg.light_zones[i].color);
+                    cJSON_AddNumberToObject(z, "bright", s_cfg.light_zones[i].bright);
+                    cJSON_AddNumberToObject(z, "brake_bright", s_cfg.light_zones[i].brake_bright);
+                    cJSON_AddItemToArray(za, z);
+                }
+                cJSON_AddNumberToObject(r, "light_brake_axis", s_cfg.light_brake_axis);
+                cJSON_AddNumberToObject(r, "light_brake_g", s_cfg.light_brake_g);
                 cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
                 cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
                 cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
@@ -336,6 +389,25 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 return 0;
             }
 
+            if (strcmp(cmd_s, "light_test") == 0) {
+                cJSON_Delete(root);
+                leds_test_brake(2000);
+                notify_json(conn_handle, chr_cfg_handle, "{\"ok\":true}");
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "light_cal") == 0) {
+                cJSON_Delete(root);
+                if (port_get_mode() != PORT_LIGHTS) {
+                    notify_json(conn_handle, chr_cfg_handle,
+                                "{\"error\":\"lights_mode_required\"}");
+                    return 0;
+                }
+                leds_calibrate_fwd_start();
+                notify_json(conn_handle, chr_cfg_handle, "{\"ok\":true}");
+                return 0;
+            }
+
             if (strcmp(cmd_s, "set_gyro") == 0) {
                 cJSON *on_i = cJSON_GetObjectItem(root, "on");
                 bool on = cJSON_IsNumber(on_i) ? (on_i->valueint != 0) : cJSON_IsTrue(on_i);
@@ -377,6 +449,13 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                     cJSON_AddNumberToObject(r, "gps_moving_s", s_cfg.gps_moving);
                     cJSON_AddNumberToObject(r, "gps_best030_x100", s_cfg.gps_030);
                     cJSON_AddNumberToObject(r, "gps_runs", s_cfg.gps_runs);
+                }
+                if (port_mode == PORT_LIGHTS) {
+                    float fwd = leds_brake_g();
+                    cJSON_AddNumberToObject(r, "light_fwd_g_x100",
+                                            (int)(fwd * 100.0f + (fwd >= 0 ? 0.5f : -0.5f)));
+                    cJSON_AddBoolToObject(r, "brake", leds_brake_active());
+                    cJSON_AddNumberToObject(r, "light_cal", leds_cal_state());
                 }
                 char *json = cJSON_PrintUnformatted(r);
                 if (json) {

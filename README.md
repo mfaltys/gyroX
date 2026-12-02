@@ -67,7 +67,8 @@ Published tags are immutable - never re-point one.
 - Adjustable gain, axis reversing, deadband, trim, servo min/center/max (µs)
 - Tuning profiles - General / Drift / Bashing / Custom - one tap in the web UI
 - Gyro DLPF bandwidth and full-scale range, applied live
-- 3x WS2812B LED rail on D6, on/off + color + brightness from the web UI
+- Zone lighting on the WS2812B rail - underglow, headlights and brake-reactive
+  taillights on one wire; on/off + per-zone colors + brightness from the web UI
 - Expansion port ("Port" tab): the LED rail and an optional GP-02-Kit GPS share one
   user-selected pin - pick Lights or GPS speed per board, records (top speed, max G,
   0-30, distance) persist in NVS and sync to the phone over BLE
@@ -169,7 +170,11 @@ a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 | profile | 0 general, 1 drift, 2 bashing, 3 custom | 0 |
 | leds_on | LED rail power | 0 |
 | leds_color | LED rail color, 0xRRGGBB | 0xFF0000 |
-| leds_bright | LED rail brightness, % | 100 |
+| leds_bright | LED rail brightness, % (legacy - migrates into the zone list) | 100 |
+| light_zones | Ordered zone list (blob): role 0 static / 1 brake / 2 flash-brake / 3 F1 light, count, color, brightness % - wire order = list order | one static zone, 3 LEDs |
+| light_brake_axis | Brake detector forward axis: 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z | 0 |
+| light_brake_g | Brake trigger threshold, g x100 | 35 |
+| light_brake_on | Brake lights feature | 1 |
 | xtra_mode | Port function: 0 off, 1 lights, 2 gps | 1 (lights) |
 | xtra_pin | Port GPIO (dev-only setting, frozen at production) | 21 |
 | gps_units | GPS display units: 0 km/h, 1 mph | 1 (mph) |

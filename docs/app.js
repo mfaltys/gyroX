@@ -135,10 +135,16 @@ function applyDevMode() {
 /* -------- Command transport (JSON over CONFIG characteristic) ----- */
 /* Promise registered BEFORE the write so a fast response is never
  * missed. Responses arrive as notifications on 0xA102. */
+let cmdChain = Promise.resolve();   /* serializes commands - see sendCommand */
 function sendCommand(cmd, timeoutMs) {
   if (!connected) return Promise.reject(new Error('Not connected'));
-  const tmo = timeoutMs || 5000;
-  return new Promise((resolve, reject) => {
+  /* Serialize every command: replies can now span several notifications
+   * (fragmented get_config ~30 ms), so two overlapping commands would
+   * splice their fragments into one unparseable buffer. Each command
+   * waits for the previous one to settle - success, failure or timeout -
+   * before its write goes out and its buffer starts clean. */
+  const run = () => new Promise((resolve, reject) => {
+    const tmo = timeoutMs || 5000;
     notifyBuf = '';   // start clean - a lost fragment must not poison this response
     notifyResolve = (text) => {
       try { resolve(JSON.parse(text)); }
@@ -154,6 +160,9 @@ function sendCommand(cmd, timeoutMs) {
       if (notifyResolve) { notifyResolve = null; reject(new Error('Device did not respond (timeout)')); }
     }, tmo);
   });
+  const out = cmdChain.then(run, run);
+  cmdChain = out.catch(() => {});
+  return out;
 }
 
 function onChrCfgValue(value) {
@@ -170,7 +179,10 @@ function onChrCfgValue(value) {
     if (obj && typeof obj.ota === 'number') { otaAcked = obj.ota; return; }
     if (notifyResolve) { const r = notifyResolve; notifyResolve = null; r(JSON.stringify(obj)); }
   } catch (e) {
-    if (notifyBuf.length > 600) notifyBuf = '';  // runaway-buffer guard
+    /* A complete fragmented reply can reach ~1 KB, so the runaway guard
+     * must sit well above that - it only exists to cap a buffer that lost
+     * a fragment and can therefore never complete. */
+    if (notifyBuf.length > 2048) notifyBuf = '';
   }
 }
 
@@ -195,8 +207,6 @@ function setConnectedUI(on) {
   el('btnGainUp').disabled = !on;
   el('btnDeadDn').disabled = !on;
   el('btnDeadUp').disabled = !on;
-  el('btnBrightDn').disabled = !on;
-  el('btnBrightUp').disabled = !on;
   el('btnGpsRefresh').disabled = !on;
   el('btnGpsReset').disabled = !on;
   el('mPortMode').disabled = !on;
@@ -743,12 +753,14 @@ function onDisconnected() {
   if (!connected) return;   // dropped during setup - the retry loop recovers
   log('Device disconnected', 'err');
   if (otaBusy) { el('otaMsg').textContent = 'Connection lost - device rebooting.'; otaBusy = false; }
+  cmdChain = Promise.resolve();   // drop any queued commands from the dead link
   device = null; server = null;
   setConnectedUI(false);
 }
 
 function disconnect() {
   connGen++;          // cancel any in-flight (re)connect attempts
+  cmdChain = Promise.resolve();   // drop any queued commands from the dead link
   setConnectedUI(false);   // mark down first so the disconnect event is a no-op
   if (device && device.gatt.connected) device.gatt.disconnect();
   device = null; server = null;
@@ -772,11 +784,23 @@ function applyCfg(c) {
   el('mProfile').value = (c.profile === undefined ? 0 : c.profile);
   el('rowResetHead').style.display = (c.gyro_mode === 1) ? '' : 'none';
   el('mLedsOn').checked = c.leds_on === 1;
-  const hexc = '#' + Number(c.leds_color || 0).toString(16).padStart(6, '0');
-  el('mLedsColor').value = hexc;
-  el('vLedsColor').textContent = hexc;
-  el('mLedsBright').value = (c.leds_bright === undefined ? 100 : c.leds_bright);
-  el('vBright').textContent = el('mLedsBright').value;
+  /* Zone sections: rendered as cards from the device's zone list.
+   * zonesLoaded gates set_config - the page never sends a zone list it
+   * didn't load from the device (a failed read must not wipe it). */
+  if (Array.isArray(c.light_zones)) {
+    zonesLoaded = true;
+    zones = c.light_zones.map(z => ({
+      role: Number(z.role) || 0,
+      count: Math.max(0, Number(z.count) || 0),
+      color: Number(z.color) || 0,
+      bright: (z.bright === undefined ? 100 : Number(z.bright)),
+      brake_bright: (z.brake_bright === undefined ? 100 : Number(z.brake_bright)),
+    }));
+  } else {
+    zonesLoaded = false;
+    zones = [{ role: 0, count: 3, color: 0xFF0000, bright: 100, brake_bright: 100 }];
+  }
+  renderZones();
   el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
   el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
   el('fDevName').value = c.device_name || '';
@@ -824,7 +848,7 @@ function shortVer(v) {
  * advertise), so there is no live header display anymore. */
 
 function collectCfg() {
-  return {
+  const cfg = {
     gyro_mode: Number(el('mMode').value),
     gyro_gain: Number(el('mGain').value),
     gyro_reverse: el('mGyroRev').checked ? 1 : 0,
@@ -838,10 +862,14 @@ function collectCfg() {
     gyro_fs: Number(el('mFs').value),
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
-    leds_color: parseInt(el('mLedsColor').value.slice(1), 16),
-    leds_bright: Number(el('mLedsBright').value),
     device_name: el('fDevName').value.trim(),
   };
+  /* The zone list only rides set_config after it was loaded from the
+   * device - a page that never read the config must not wipe it. */
+  if (zonesLoaded) {
+    cfg.light_zones = zones.map(z => ({ role: z.role, count: z.count, color: z.color, bright: z.bright, brake_bright: z.brake_bright }));
+  }
+  return cfg;
 }
 
 
@@ -978,10 +1006,146 @@ tabs.forEach(t => {
 
 /* LEDs apply live on change (same as AP page) */
 el('mLedsOn').addEventListener('change', () => { if (connected) saveCfg(); });
-el('mLedsColor').addEventListener('input', () => { el('vLedsColor').textContent = el('mLedsColor').value; });
-el('mLedsColor').addEventListener('change', () => { if (connected) saveCfg(); });
-el('mLedsBright').addEventListener('input', () => { el('vBright').textContent = el('mLedsBright').value; });
-el('mLedsBright').addEventListener('change', () => { if (connected) saveCfg(); });
+/* ---------- Zone sections (dynamic strip) ---------- */
+let zones = [];
+let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
+const ZONE_ROLES = [[0, 'Static'], [1, 'Taillights'], [2, 'Brake lights'], [3, 'Flash brake'], [4, 'F1 light']];
+function pushZ() { if (connected) saveCfg(); }
+function renderZones() {
+  const list = el('zoneList');
+  list.innerHTML = '';
+  zones.forEach((z, i) => {
+    const card = document.createElement('div');
+    card.className = 'zone-card';
+    const sel = document.createElement('select');
+    sel.title = 'Section type';
+    ZONE_ROLES.forEach(([v, t]) => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = t;
+      if (z.role === v) o.selected = true;
+      sel.appendChild(o);
+    });
+    const count = document.createElement('input');
+    count.type = 'number';
+    count.min = '0';
+    count.max = '24';
+    count.value = z.count;
+    count.title = 'LED count';
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = '#' + Number(z.color).toString(16).padStart(6, '0');
+    const bright = document.createElement('input');
+    bright.type = 'range';
+    bright.min = '0';
+    bright.max = '100';
+    bright.value = z.bright;
+    bright.title = 'Cruising brightness';
+    const pct = document.createElement('span');
+    pct.className = 'z-pct';
+    pct.textContent = z.bright + '%';
+    const brk = document.createElement('input');
+    brk.type = 'range';
+    brk.min = '0';
+    brk.max = '100';
+    brk.value = z.brake_bright;
+    brk.title = 'Braking brightness';
+    brk.style.display = (z.role === 1) ? '' : 'none';
+    const bpct = document.createElement('span');
+    bpct.className = 'z-pct';
+    bpct.textContent = z.brake_bright + '%';
+    bpct.style.display = (z.role === 1) ? '' : 'none';
+    const del = document.createElement('button');
+    del.className = 'z-del';
+    del.textContent = '×';
+    del.title = 'Remove section';
+    sel.addEventListener('change', () => {
+      zones[i].role = Number(sel.value);
+      const isBrake = zones[i].role === 1;
+      brk.style.display = isBrake ? '' : 'none';
+      bpct.style.display = isBrake ? '' : 'none';
+      pushZ();
+    });
+    count.addEventListener('change', () => { zones[i].count = Math.max(0, Number(count.value) || 0); pushZ(); });
+    color.addEventListener('input', () => { zones[i].color = parseInt(color.value.slice(1), 16); });
+    color.addEventListener('change', () => { zones[i].color = parseInt(color.value.slice(1), 16); pushZ(); });
+    bright.addEventListener('input', () => { zones[i].bright = Number(bright.value); pct.textContent = bright.value + '%'; });
+    bright.addEventListener('change', () => { zones[i].bright = Number(bright.value); pushZ(); });
+    brk.addEventListener('input', () => { zones[i].brake_bright = Number(brk.value); bpct.textContent = brk.value + '%'; });
+    brk.addEventListener('change', () => { zones[i].brake_bright = Number(brk.value); pushZ(); });
+    del.addEventListener('click', () => { zones.splice(i, 1); renderZones(); pushZ(); });
+    card.append(sel, count, color, bright, pct, brk, bpct, del);
+    list.appendChild(card);
+  });
+}
+el('btnZoneAdd').addEventListener('click', () => {
+  if (!connected) return;
+  if (zones.length >= 6) { log('Max 6 sections', 'err'); return; }
+  const last = zones[zones.length - 1];
+  zones.push({ role: 0, count: 2, color: last ? last.color : 0xFF0000, bright: last ? last.bright : 100 });
+  renderZones();
+  pushZ();
+});
+el('btnLightCal').addEventListener('click', calModalOpen);
+/* ---------- Forward calibration modal ---------- */
+/* Two-phase: the modal opens on instructions with a Start button - the
+ * 3 s capture only begins when the user presses Start, so nobody loses
+ * the window while still reading. runCalCapture owns the generation
+ * token; results arrive via the light_cal field in applyPortState. */
+let calRun = 0;
+let calDoneShown = false;
+function calModalOpen() {
+  calRun++;                 /* invalidate any capture still running */
+  calDoneShown = false;
+  el('calModal').style.display = 'flex';
+  el('calStart').style.display = '';
+  el('calRetry').style.display = 'none';
+  el('calModalText').className = 'modal-status';
+  el('calModalText').textContent = 'Ready when you are - press Start, then push the car forward within 3 seconds.';
+}
+function calModalClose() { el('calModal').style.display = 'none'; }
+function calModalSay(t, cls, retry) {
+  el('calModalText').textContent = t;
+  el('calModalText').className = 'modal-status' + (cls ? ' ' + cls : '');
+  el('calStart').style.display = 'none';
+  el('calRetry').style.display = retry ? '' : 'none';
+}
+el('calClose').addEventListener('click', () => { calRun++; calModalClose(); });   /* Cancel also cancels a running capture */
+el('calStart').addEventListener('click', runCalCapture);
+el('calRetry').addEventListener('click', runCalCapture);
+async function runCalCapture() {
+  const run = ++calRun;
+  calDoneShown = false;
+  el('calStart').style.display = 'none';
+  el('calRetry').style.display = 'none';
+  el('calModalText').className = 'modal-status';
+  el('calModalText').textContent = 'Listening - push the car forward now!';
+  try {
+    const r = await sendCommand({ cmd: 'light_cal' });
+    if (!r.ok) throw new Error(r.error || 'failed');
+    [3200, 3600, 4000, 4400, 4800, 5200, 5600, 6200, 7000].forEach(t =>
+      setTimeout(() => {
+        if (calRun !== run) return;
+        refreshState().catch(e => log('Cal status read failed: ' + e.message, 'err'));
+      }, t));
+    setTimeout(() => { if (calRun === run) calModalClose(); }, 9000);
+  } catch (e) {
+    if (calRun === run) {
+      calModalSay('Could not start: ' + e.message, 'err', false);
+      el('calStart').style.display = '';   /* back to intro - try again */
+    }
+  }
+}
+el('btnBrakeTest').addEventListener('click', async () => {
+  if (!connected) return;
+  try {
+    const r = await sendCommand({ cmd: 'light_test' });
+    if (!r.ok) throw new Error(r.error || 'failed');
+    log('Brake test - tail zone lit for 2 s', 'ok');
+  } catch (e) {
+    log('Test failed: ' + e.message, 'err');
+  }
+});
 
 
 /* ------------------ Releases / versioning -------------------------- */
@@ -1348,6 +1512,24 @@ function applyPortState(s) {
   el('mPortMode').value = String(m);
   el('portLights').style.display = m === 1 ? '' : 'none';
   el('portGps').style.display = m === 2 ? '' : 'none';
+  /* Calibration modal: driven by the light_cal state field whenever the
+   * modal is open - placed before any early return below so the GPIO-21
+   * hint can't starve it of updates. */
+  if (s.light_cal !== undefined &&
+      el('calModal').style.display !== 'none') {
+    if (s.light_cal === 2 && !calDoneShown) {
+      calDoneShown = true;
+      const run = calRun;
+      sendCommand({ cmd: 'get_config' }).then(c => {
+        const label = ['+X', '−X', '+Y', '−Y', '+Z', '−Z'][c.light_brake_axis] || '?';
+        if (calRun === run) calModalSay('✓ Calibrated - forward is ' + label + '. Brake lights are live.', 'ok', false);
+      }).catch(() => { if (calRun === run) calModalSay('✓ Calibrated. Brake lights are live.', 'ok', false); });
+      setTimeout(() => { if (calRun === run) calModalClose(); }, 2600);
+    } else if (s.light_cal === 3 && !calDoneShown) {
+      calDoneShown = true;
+      calModalSay('No push detected - keep the car flat, push forward firmly, then try again.', 'err', true);
+    }
+  }
   const h = el('portHint');
   if ((m === 0 || m === 1) && Number(s.port_pin) === 21) {
     /* C3 factory pin: it is the console TX, so it can drive Lights only.
@@ -1394,8 +1576,6 @@ el('btnDeadDn').addEventListener('click', () => bumpSlider('mDeadband', -1));
 el('btnDeadUp').addEventListener('click', () => bumpSlider('mDeadband', 1));
 el('btnTrimDn').addEventListener('click', () => bumpSlider('mTrim', -1));
 el('btnTrimUp').addEventListener('click', () => bumpSlider('mTrim', 1));
-el('btnBrightDn').addEventListener('click', () => bumpSlider('mLedsBright', -1));
-el('btnBrightUp').addEventListener('click', () => bumpSlider('mLedsBright', 1));
 el('btnGpsRefresh').addEventListener('click', async () => {
   try {
     await refreshState();

@@ -176,16 +176,33 @@
           <label>Power</label>
           <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
         </div>
+        <div class="sep">Sections (wire order = list order)</div>
+        <div id="zoneList"></div>
+        <div class="msg" style="margin:2px 0 0;">Brake-light sections: first slider = cruising, second = braking.</div>
         <div class="row">
-          <label>Color</label>
-          <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+          <button id="btnZoneAdd" class="btn-full">+ Add section</button>
         </div>
+        <div class="sep">Setup</div>
         <div class="row">
-          <label>Brightness</label>
-          <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
-          <input type="range" id="mLedsBright" min="0" max="100">
-          <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
-          <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+          <button id="btnLightCal" class="btn-ghost" title="Push the car forward ~1 m, then let it stop - sets the 'forward' axis for the brake lights">Calibrate forward</button>
+          <button id="btnBrakeTest" class="btn-ghost" title="Lights the brake-light sections for 2 s">Test brakes</button>
+        </div>
+      </div>
+
+      <div id="calModal" class="modal-backdrop" style="display:none">
+        <div class="modal-card">
+          <div class="modal-title">Calibrate forward</div>
+          <div class="modal-steps">
+            <div>1. Keep the car flat and still</div>
+            <div>2. Push it forward about 1 m</div>
+            <div>3. Let it roll to a stop</div>
+          </div>
+          <div class="modal-status" id="calModalText">Listening for the push…</div>
+          <div class="modal-actions">
+            <button id="calStart" class="btn-ghost">Start calibration</button>
+            <button id="calRetry" class="btn-ghost" style="display:none">Try again</button>
+            <button id="calClose" class="btn-ghost">Close</button>
+          </div>
         </div>
       </div>
 

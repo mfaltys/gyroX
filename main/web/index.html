@@ -118,16 +118,33 @@
           <label>Power</label>
           <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
         </div>
+        <div class="sep">Sections (wire order = list order)</div>
+        <div id="zoneList"></div>
+        <div class="msg" style="margin:2px 0 0;">Brake-light sections: first slider = cruising, second = braking.</div>
         <div class="row">
-          <label>Color</label>
-          <span class="colorrow"><input type="color" id="mLedsColor" value="#ff0000"><span id="vLedsColor" class="hex">#ff0000</span></span>
+          <button id="btnZoneAdd" class="btn-full">+ Add section</button>
         </div>
+        <div class="sep">Setup</div>
         <div class="row">
-          <label>Brightness</label>
-          <button id="btnBrightDn" class="step-btn" title="Brightness down" aria-label="Brightness down">▼</button>
-          <input type="range" id="mLedsBright" min="0" max="100">
-          <button id="btnBrightUp" class="step-btn" title="Brightness up" aria-label="Brightness up">▲</button>
-          <span id="vBright" class="vnum">100</span><span class="vunit">%</span>
+          <button id="btnLightCal" class="btn-ghost" title="Push the car forward ~1 m, then let it stop - sets the 'forward' axis for the brake lights">Calibrate forward</button>
+          <button id="btnBrakeTest" class="btn-ghost" title="Lights the brake-light sections for 2 s">Test brakes</button>
+        </div>
+      </div>
+
+      <div id="calModal" class="modal-backdrop" style="display:none">
+        <div class="modal-card">
+          <div class="modal-title">Calibrate forward</div>
+          <div class="modal-steps">
+            <div>1. Keep the car flat and still</div>
+            <div>2. Push it forward about 1 m</div>
+            <div>3. Let it roll to a stop</div>
+          </div>
+          <div class="modal-status" id="calModalText">Listening for the push…</div>
+          <div class="modal-actions">
+            <button id="calStart" class="btn-ghost">Start calibration</button>
+            <button id="calRetry" class="btn-ghost" style="display:none">Try again</button>
+            <button id="calClose" class="btn-ghost">Close</button>
+          </div>
         </div>
       </div>
 
@@ -258,11 +275,23 @@ function applyCfg(c){
   el('mProfile').value = (c.profile === undefined ? 0 : c.profile);
   el('rowResetHead').style.display = (c.gyro_mode === 1) ? '' : 'none';
   el('mLedsOn').checked = c.leds_on === 1;
-  const hexc = '#' + Number(c.leds_color || 0).toString(16).padStart(6, '0');
-  el('mLedsColor').value = hexc;
-  el('vLedsColor').textContent = hexc;
-  el('mLedsBright').value = (c.leds_bright === undefined ? 100 : c.leds_bright);
-  el('vBright').textContent = el('mLedsBright').value;
+  /* Zone sections: rendered as cards from the device's zone list.
+   * zonesLoaded gates set_config - the page never sends a zone list it
+   * didn't load from the device. */
+  if (Array.isArray(c.light_zones)) {
+    zonesLoaded = true;
+    zones = c.light_zones.map(z => ({
+      role: Number(z.role) || 0,
+      count: Math.max(0, Number(z.count) || 0),
+      color: Number(z.color) || 0,
+      bright: (z.bright === undefined ? 100 : Number(z.bright)),
+      brake_bright: (z.brake_bright === undefined ? 100 : Number(z.brake_bright)),
+    }));
+  } else {
+    zonesLoaded = false;
+    zones = [{ role: 0, count: 3, color: 0xFF0000, bright: 100, brake_bright: 100 }];
+  }
+  renderZones();
   el('mDevName').value = c.device_name || '';
   el('mApName').textContent = c.device_name ? 'gyroX-' + c.device_name : 'gyroX';
   el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
@@ -286,8 +315,7 @@ function saveCfg(){
     gyro_fs: Number(el('mFs').value),
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
-    leds_color: parseInt(el('mLedsColor').value.slice(1), 16),
-    leds_bright: Number(el('mLedsBright').value),
+    ...(zonesLoaded ? { light_zones: zones.map(z => ({ role: z.role, count: z.count, color: z.color, bright: z.bright, brake_bright: z.brake_bright })) } : {}),
     device_name: el('mDevName').value,
   };
   el('mMsg').textContent = 'Saving…';
@@ -433,6 +461,21 @@ function loadState(){
         applyPortMode();
       }
     }
+    if (s.port_mode === 1 && s.light_cal !== undefined &&
+        el('calModal').style.display !== 'none') {
+      if (s.light_cal === 2 && !calDoneShown) {
+        calDoneShown = true;
+        const run = calRun;
+        get('/api/config').then(c => {
+          const label = ['+X', '−X', '+Y', '−Y', '+Z', '−Z'][c.light_brake_axis] || '?';
+          if (calRun === run) calModalSay('✓ Calibrated - forward is ' + label + '. Brake lights are live.', 'ok', false);
+        }).catch(() => { if (calRun === run) calModalSay('✓ Calibrated. Brake lights are live.', 'ok', false); });
+        setTimeout(() => { if (calRun === run) calModalClose(); }, 2600);
+      } else if (s.light_cal === 3 && !calDoneShown) {
+        calDoneShown = true;
+        calModalSay('No push detected - keep the car flat, push forward firmly, then try again.', 'err', true);
+      }
+    }
   }).catch(() => {});
 }
 get('/api/version').then(r => { if (r.version) el('ver').textContent = 'fw: ' + shortVer(r.version); });
@@ -513,10 +556,141 @@ tabs.forEach(t => {
   });
 });
 el('mLedsOn').addEventListener('change', saveCfg);
-el('mLedsColor').addEventListener('input', () => { el('vLedsColor').textContent = el('mLedsColor').value; });
-el('mLedsColor').addEventListener('change', saveCfg);
-el('mLedsBright').addEventListener('input', () => { el('vBright').textContent = el('mLedsBright').value; });
-el('mLedsBright').addEventListener('change', saveCfg);
+/* ---------- Zone sections (dynamic strip) ---------- */
+let zones = [];
+let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
+const ZONE_ROLES = [[0, 'Static'], [1, 'Taillights'], [2, 'Brake lights'], [3, 'Flash brake'], [4, 'F1 light']];
+function renderZones() {
+  const list = el('zoneList');
+  list.innerHTML = '';
+  zones.forEach((z, i) => {
+    const card = document.createElement('div');
+    card.className = 'zone-card';
+    const sel = document.createElement('select');
+    sel.title = 'Section type';
+    ZONE_ROLES.forEach(([v, t]) => {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = t;
+      if (z.role === v) o.selected = true;
+      sel.appendChild(o);
+    });
+    const count = document.createElement('input');
+    count.type = 'number';
+    count.min = '0';
+    count.max = '24';
+    count.value = z.count;
+    count.title = 'LED count';
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = '#' + Number(z.color).toString(16).padStart(6, '0');
+    const bright = document.createElement('input');
+    bright.type = 'range';
+    bright.min = '0';
+    bright.max = '100';
+    bright.value = z.bright;
+    bright.title = 'Cruising brightness';
+    const pct = document.createElement('span');
+    pct.className = 'z-pct';
+    pct.textContent = z.bright + '%';
+    const brk = document.createElement('input');
+    brk.type = 'range';
+    brk.min = '0';
+    brk.max = '100';
+    brk.value = z.brake_bright;
+    brk.title = 'Braking brightness';
+    brk.style.display = (z.role === 1) ? '' : 'none';
+    const bpct = document.createElement('span');
+    bpct.className = 'z-pct';
+    bpct.textContent = z.brake_bright + '%';
+    bpct.style.display = (z.role === 1) ? '' : 'none';
+    const del = document.createElement('button');
+    del.className = 'z-del';
+    del.textContent = '×';
+    del.title = 'Remove section';
+    sel.addEventListener('change', () => {
+      zones[i].role = Number(sel.value);
+      const isBrake = zones[i].role === 1;
+      brk.style.display = isBrake ? '' : 'none';
+      bpct.style.display = isBrake ? '' : 'none';
+      saveCfg();
+    });
+    count.addEventListener('change', () => { zones[i].count = Math.max(0, Number(count.value) || 0); saveCfg(); });
+    color.addEventListener('input', () => { zones[i].color = parseInt(color.value.slice(1), 16); });
+    color.addEventListener('change', () => { zones[i].color = parseInt(color.value.slice(1), 16); saveCfg(); });
+    bright.addEventListener('input', () => { zones[i].bright = Number(bright.value); pct.textContent = bright.value + '%'; });
+    bright.addEventListener('change', () => { zones[i].bright = Number(bright.value); saveCfg(); });
+    brk.addEventListener('input', () => { zones[i].brake_bright = Number(brk.value); bpct.textContent = brk.value + '%'; });
+    brk.addEventListener('change', () => { zones[i].brake_bright = Number(brk.value); saveCfg(); });
+    del.addEventListener('click', () => { zones.splice(i, 1); renderZones(); saveCfg(); });
+    card.append(sel, count, color, bright, pct, brk, bpct, del);
+    list.appendChild(card);
+  });
+}
+el('btnZoneAdd').onclick = () => {
+  if (zones.length >= 6) {
+    el('portMsg').textContent = 'Max 6 sections';
+    setTimeout(() => { el('portMsg').textContent = ''; }, 2000);
+    return;
+  }
+  const last = zones[zones.length - 1];
+  zones.push({ role: 0, count: 2, color: last ? last.color : 0xFF0000, bright: last ? last.bright : 100 });
+  renderZones();
+  saveCfg();
+};
+el('btnLightCal').onclick = calModalOpen;
+/* ---------- Forward calibration modal ---------- */
+/* Two-phase: the modal opens on instructions with a Start button - the
+ * 3 s capture only begins when the user presses Start. The 200 ms state
+ * poll drives the modal to its result via the light_cal field. */
+let calRun = 0;
+let calDoneShown = false;
+function calModalOpen() {
+  calRun++;                 /* invalidate any capture still running */
+  calDoneShown = false;
+  el('calModal').style.display = 'flex';
+  el('calStart').style.display = '';
+  el('calRetry').style.display = 'none';
+  el('calModalText').className = 'modal-status';
+  el('calModalText').textContent = 'Ready when you are - press Start, then push the car forward within 3 seconds.';
+}
+function calModalClose() { el('calModal').style.display = 'none'; }
+function calModalSay(t, cls, retry) {
+  el('calModalText').textContent = t;
+  el('calModalText').className = 'modal-status' + (cls ? ' ' + cls : '');
+  el('calStart').style.display = 'none';
+  el('calRetry').style.display = retry ? '' : 'none';
+}
+el('calClose').addEventListener('click', () => { calRun++; calModalClose(); });   /* Cancel also cancels a running capture */
+el('calStart').addEventListener('click', runCalCapture);
+el('calRetry').addEventListener('click', runCalCapture);
+async function runCalCapture() {
+  const run = ++calRun;
+  calDoneShown = false;
+  el('calStart').style.display = 'none';
+  el('calRetry').style.display = 'none';
+  el('calModalText').className = 'modal-status';
+  el('calModalText').textContent = 'Listening - push the car forward now!';
+  try {
+    const r = await post('/api/light_cal', {});
+    if (!r.ok) throw new Error((await r.text()) || 'failed');
+    setTimeout(() => { if (calRun === run) calModalClose(); }, 9000);
+  } catch (e) {
+    if (calRun === run) {
+      calModalSay('Could not start: ' + e.message, 'err', false);
+      el('calStart').style.display = '';   /* back to intro - try again */
+    }
+  }
+}
+el('btnBrakeTest').onclick = async () => {
+  try {
+    await post('/api/light_test', {});
+    el('portMsg').textContent = 'Brake test - tail zone lit for 2 s';
+  } catch (e) {
+    el('portMsg').textContent = 'Test failed: ' + e.message;
+  }
+  setTimeout(() => { el('portMsg').textContent = ''; }, 2500);
+};
 el('btnOta').onclick = () => {
   const f = el('otaFile').files[0];
   if (!f) { el('otaMsg').textContent = 'Choose a .bin file first'; return; }
@@ -561,8 +735,6 @@ el('btnDeadDn').onclick = () => bumpSlider('mDeadband', -1);
 el('btnDeadUp').onclick = () => bumpSlider('mDeadband', 1);
 el('btnTrimDn').onclick = () => bumpSlider('mTrim', -1);
 el('btnTrimUp').onclick = () => bumpSlider('mTrim', 1);
-el('btnBrightDn').onclick = () => bumpSlider('mLedsBright', -1);
-el('btnBrightUp').onclick = () => bumpSlider('mLedsBright', 1);
 /* DLPF / gyro range apply the moment they change (partial POST - no Save trip) */
 async function saveAdvField(key, sel) {
   try {

@@ -24,6 +24,7 @@
 #include "ble.h"
 #include "port.h"
 #include "gps.h"
+#include "leds.h"
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -87,6 +88,15 @@ static void mixing_task(void *arg)
          * |a| sample is already fresh from mixing_update()'s gyro_read(). */
         if (port_get_mode() == PORT_GPS) {
             gps_feed_accel(gyro_accel_g());
+        }
+        /* Lights: brake detection + zone composer at 100 Hz. The composer
+         * only transmits when the composed image changes, so this is cheap
+         * while cruising. */
+        if (port_get_mode() == PORT_LIGHTS) {
+            float xyz[3];
+            gyro_accel_snapshot(xyz);
+            leds_feed_accel(xyz[0], xyz[1], xyz[2]);
+            leds_service();
         }
     }
 }

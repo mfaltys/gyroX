@@ -72,12 +72,96 @@ esp_err_t config_load(void)
     s_cfg.leds_color = (uint32_t)v;
     if (nvs_get_i32(handle, CFG_LEDS_BRIGHT, &v) != ESP_OK) { v = DEF_LEDS_BRIGHT; dirty = true; }
     s_cfg.leds_bright = v;
+    /* Zone list: blob of LIGHT_ZONES_MAX entries + live count. Three
+     * generations are handled on load: the current 20-byte-entry blob, the
+     * first zone blob (16-byte entries, no brake slider - upgraded in RAM
+     * with the brake slider at 100, and first-format brake zones idling at
+     * 0 since they were dark at idle), and the pre-zone legacy key (roles
+     * remapped). A missing blob means first boot - synthesize one static
+     * zone from the legacy rail color/brightness so an existing strip
+     * looks unchanged. */
+    {
+        light_zone_t zbuf[LIGHT_ZONES_MAX];
+        size_t zsz = sizeof(zbuf);
+        bool have_zones = false;
+        bool add_brake_slider = false;
+        if (nvs_get_blob(handle, CFG_LIGHT_ZONES_V2, zbuf, &zsz) == ESP_OK &&
+            zsz >= (size_t)LIGHT_ZONES_MAX * 16) {
+            /* 96-byte blob = first zone format (no brake slider yet) */
+            add_brake_slider = (zsz < (size_t)LIGHT_ZONES_MAX * 20);
+            have_zones = true;
+        } else {
+            zsz = sizeof(zbuf);
+            if (nvs_get_blob(handle, CFG_LIGHT_ZONES, zbuf, &zsz) == ESP_OK &&
+                zsz >= (size_t)LIGHT_ZONES_MAX * 16) {
+                /* Pre-consolidation roles: 0 ug, 1 head, 2 tail (dual
+                 * state), 3 brake (dark idle), 4 f1. */
+                for (int i = 0; i < LIGHT_ZONES_MAX; i++) {
+                    int old_role = zbuf[i].role;
+                    int32_t idle = zbuf[i].bright;
+                    int32_t brk = 100;
+                    if (old_role == 2 || old_role == 3) {
+                        zbuf[i].role = LIGHT_ROLE_BRAKE_LIGHTS;
+                    } else if (old_role == 4) {
+                        zbuf[i].role = LIGHT_ROLE_F1;
+                    } else {
+                        zbuf[i].role = LIGHT_ROLE_STATIC;
+                    }
+                    if (old_role == 3) {
+                        idle = 0;      /* was dark at idle */
+                        brk = zbuf[i].bright;
+                    }
+                    zbuf[i].bright = idle;
+                    zbuf[i].brake_bright = brk;
+                    add_brake_slider = true;
+                }
+                have_zones = true;
+            }
+        }
+        if (have_zones) {
+            int32_t zn = 0;
+            if (nvs_get_i32(handle, CFG_LIGHT_ZONE_N, &zn) != ESP_OK) {
+                zn = (int32_t)(zsz / 16);
+            }
+            if (zn < 0) zn = 0;
+            if (zn > LIGHT_ZONES_MAX) zn = LIGHT_ZONES_MAX;
+            s_cfg.light_zone_n = zn;
+            memcpy(s_cfg.light_zones, zbuf, sizeof(zbuf));
+            if (add_brake_slider) {
+                for (int i = 0; i < LIGHT_ZONES_MAX; i++) {
+                    s_cfg.light_zones[i].brake_bright = 100;
+                }
+                /* First-format brake zones (role 1) were dark at idle:
+                 * their saved brightness was the braking level. */
+                for (int i = 0; i < LIGHT_ZONES_MAX; i++) {
+                    if (s_cfg.light_zones[i].role == LIGHT_ROLE_BRAKE_LIGHTS &&
+                        zbuf[i].role == 1) {
+                        s_cfg.light_zones[i].brake_bright = s_cfg.light_zones[i].bright;
+                        s_cfg.light_zones[i].bright = 0;
+                    }
+                }
+            }
+        } else {
+            s_cfg.light_zone_n = 1;
+            memset(s_cfg.light_zones, 0, sizeof(s_cfg.light_zones));
+            s_cfg.light_zones[0].role = LIGHT_ROLE_STATIC;
+            s_cfg.light_zones[0].count = 3;
+            s_cfg.light_zones[0].color = s_cfg.leds_color;
+            s_cfg.light_zones[0].bright = s_cfg.leds_bright;
+            s_cfg.light_zones[0].brake_bright = 100;
+            dirty = true;
+        }
+    }
     if (nvs_get_i32(handle, CFG_XTRA_MODE, &v) != ESP_OK) { v = DEF_XTRA_MODE; dirty = true; }
     s_cfg.xtra_mode = v;
     if (nvs_get_i32(handle, CFG_XTRA_PIN, &v) != ESP_OK) { v = DEF_XTRA_PIN; dirty = true; }
     s_cfg.xtra_pin = v;
     if (nvs_get_i32(handle, CFG_GPS_UNITS, &v) != ESP_OK) { v = DEF_GPS_UNITS; dirty = true; }
     s_cfg.gps_units = v;
+    if (nvs_get_i32(handle, CFG_LIGHT_BRAKE_AXIS, &v) != ESP_OK) { v = DEF_LIGHT_BRAKE_AXIS; dirty = true; }
+    s_cfg.light_brake_axis = v;
+    if (nvs_get_i32(handle, CFG_LIGHT_BRAKE_G, &v) != ESP_OK) { v = DEF_LIGHT_BRAKE_G; dirty = true; }
+    s_cfg.light_brake_g = v;
 
     sz = sizeof(s_cfg.gyro_z_offset);
     if (nvs_get_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, &sz) != ESP_OK) {
@@ -111,9 +195,13 @@ esp_err_t config_load(void)
         nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
         nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
         nvs_set_i32(handle, CFG_LEDS_BRIGHT, s_cfg.leds_bright);
+        nvs_set_blob(handle, CFG_LIGHT_ZONES_V2, s_cfg.light_zones, sizeof(s_cfg.light_zones));
+        nvs_set_i32(handle, CFG_LIGHT_ZONE_N, s_cfg.light_zone_n);
         nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
         nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
         nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
+        nvs_set_i32(handle, CFG_LIGHT_BRAKE_AXIS, s_cfg.light_brake_axis);
+        nvs_set_i32(handle, CFG_LIGHT_BRAKE_G, s_cfg.light_brake_g);
         nvs_set_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, sizeof(s_cfg.gyro_z_offset));
         nvs_set_str(handle, CFG_DEVICE_NAME, s_cfg.device_name);
         nvs_commit(handle);
@@ -155,12 +243,16 @@ esp_err_t config_save(void)
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_BRIGHT, s_cfg.leds_bright);
+    if (ret == ESP_OK) ret = nvs_set_blob(handle, CFG_LIGHT_ZONES_V2, s_cfg.light_zones, sizeof(s_cfg.light_zones));
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LIGHT_ZONE_N, s_cfg.light_zone_n);
     /* Port settings persist with the rest of the config; GPS session stats
      * are deliberately NOT written here - gps.c owns their NVS keys and
      * flushes them on its own schedule (run end / 60 s dirty timer). */
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LIGHT_BRAKE_AXIS, s_cfg.light_brake_axis);
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LIGHT_BRAKE_G, s_cfg.light_brake_g);
     if (ret == ESP_OK) ret = nvs_set_blob(handle, CFG_GYRO_Z_OFFSET, &s_cfg.gyro_z_offset, sizeof(s_cfg.gyro_z_offset));
     if (ret == ESP_OK) ret = nvs_set_str(handle, CFG_DEVICE_NAME, s_cfg.device_name);
 
@@ -198,6 +290,15 @@ void config_apply_defaults(void)
     s_cfg.leds_on = DEF_LEDS_ON;
     s_cfg.leds_color = DEF_LEDS_COLOR;
     s_cfg.leds_bright = DEF_LEDS_BRIGHT;
+    memset(s_cfg.light_zones, 0, sizeof(s_cfg.light_zones));
+    s_cfg.light_zone_n = 1;
+    s_cfg.light_zones[0].role = LIGHT_ROLE_STATIC;
+    s_cfg.light_zones[0].count = 3;
+    s_cfg.light_zones[0].color = DEF_LEDS_COLOR;
+    s_cfg.light_zones[0].bright = DEF_LEDS_BRIGHT;
+    s_cfg.light_zones[0].brake_bright = 100;
+    s_cfg.light_brake_axis = DEF_LIGHT_BRAKE_AXIS;
+    s_cfg.light_brake_g = DEF_LIGHT_BRAKE_G;
     s_cfg.xtra_mode = DEF_XTRA_MODE;
     s_cfg.xtra_pin = DEF_XTRA_PIN;
     s_cfg.gps_units = DEF_GPS_UNITS;
@@ -237,6 +338,63 @@ esp_err_t config_set_from_json(cJSON *root)
     UPDATE_I32(CFG_PROFILE, profile, 0, 3);
     UPDATE_I32(CFG_LEDS_ON, leds_on, 0, 1);
     UPDATE_I32(CFG_LEDS_BRIGHT, leds_bright, 0, 100);
+
+    /* Zone list: array of {role, count, color, bright}. Wire order = list
+     * order. The total LED count is clamped to the frame buffer ceiling by
+     * trimming each zone's count as the budget runs out. */
+    item = cJSON_GetObjectItem(root, CFG_LIGHT_ZONES);
+    if (item && cJSON_IsArray(item)) {
+        int n = cJSON_GetArraySize(item);
+        if (n > LIGHT_ZONES_MAX) n = LIGHT_ZONES_MAX;
+        light_zone_t buf[LIGHT_ZONES_MAX];
+        memset(buf, 0, sizeof(buf));
+        int used = 0;
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            cJSON *e = cJSON_GetArrayItem(item, i);
+            if (!e || !cJSON_IsObject(e)) continue;
+            cJSON *jr = cJSON_GetObjectItem(e, "role");
+            cJSON *jc = cJSON_GetObjectItem(e, "count");
+            cJSON *jl = cJSON_GetObjectItem(e, "color");
+            cJSON *jb = cJSON_GetObjectItem(e, "bright");
+            cJSON *jbb = cJSON_GetObjectItem(e, "brake_bright");
+            if (!cJSON_IsNumber(jr) || !cJSON_IsNumber(jc) ||
+                !cJSON_IsNumber(jl) || !cJSON_IsNumber(jb)) continue;
+            light_zone_t z;
+            z.role = jr->valueint;
+            if (z.role < LIGHT_ROLE_STATIC) z.role = LIGHT_ROLE_STATIC;
+            if (z.role > LIGHT_ROLE_F1) z.role = LIGHT_ROLE_F1;
+            z.count = jc->valueint;
+            if (z.count < 0) z.count = 0;
+            if (z.count > 24) z.count = 24;
+            int32_t cv = jl->valueint;
+            if (cv < 0) cv = 0;
+            if (cv > 0xFFFFFF) cv = 0xFFFFFF;
+            z.color = (uint32_t)cv;
+            z.bright = jb->valueint;
+            if (z.bright < 0) z.bright = 0;
+            if (z.bright > 100) z.bright = 100;
+            z.brake_bright = cJSON_IsNumber(jbb) ? jbb->valueint : 100;
+            if (z.brake_bright < 0) z.brake_bright = 0;
+            if (z.brake_bright > 100) z.brake_bright = 100;
+            if (total + z.count > LEDS_MAX) z.count = LEDS_MAX - total;
+            if (z.count < 0) z.count = 0;
+            buf[used++] = z;
+            total += z.count;
+        }
+        bool diff = (s_cfg.light_zone_n != used);
+        if (!diff) {
+            for (int i = 0; i < used && !diff; i++) {
+                diff = memcmp(&s_cfg.light_zones[i], &buf[i], sizeof(light_zone_t)) != 0;
+            }
+        }
+        if (diff) {
+            memcpy(s_cfg.light_zones, buf, sizeof(buf));
+            s_cfg.light_zone_n = used;
+            changed = true;
+        }
+    }
+
     /* Port: mode 3 (throttle) is reserved and not accepted until it exists.
      * xtra_pin is only range-clamped here - semantic validation (strap pins,
      * console pins, in-use pins) happens in the port layer, which can reject
@@ -244,6 +402,8 @@ esp_err_t config_set_from_json(cJSON *root)
     UPDATE_I32(CFG_XTRA_MODE, xtra_mode, 0, 2);
     UPDATE_I32(CFG_XTRA_PIN, xtra_pin, 0, 45);
     UPDATE_I32(CFG_GPS_UNITS, gps_units, 0, 1);
+    UPDATE_I32(CFG_LIGHT_BRAKE_AXIS, light_brake_axis, 0, 5);
+    UPDATE_I32(CFG_LIGHT_BRAKE_G, light_brake_g, 10, 200);
 
 #undef UPDATE_I32
 

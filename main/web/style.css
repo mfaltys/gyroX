@@ -15,9 +15,24 @@ body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-
 
 /* ---------- header ---------- */
 .bar { display: flex; align-items: center; gap: 10px; padding: 12px 8px; border-bottom: 1px solid var(--border); }
-.brand { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; }
+.brand { font-size: 22px; font-weight: 700; letter-spacing: -0.5px; margin-right: auto; }
 .dot { color: var(--accent); }
-.pill { font-size: 12px; padding: 3px 10px; border-radius: 12px; background: #101c2b; border: 1px solid var(--border); color: var(--muted); margin-left: auto; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pill { font-size: 12px; padding: 3px 10px; border-radius: 12px; background: #101c2b; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* compact utility buttons (Setup row) */
+.btn-ghost { flex: 1; background: #1d2b3f; border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 9px 6px; font-size: 12.5px; cursor: pointer; text-align: center; white-space: nowrap; }
+.btn-ghost:hover { background: #24364c; }
+
+/* ---------- calibration modal ---------- */
+.modal-backdrop { position: fixed; inset: 0; background: rgba(4, 8, 14, 0.72); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.modal-card { width: min(88vw, 320px); background: #121c2b; border: 1px solid var(--border); border-radius: 14px; padding: 18px 16px 14px; text-align: center; }
+.modal-title { font-size: 16px; font-weight: 800; margin-bottom: 10px; }
+.modal-steps { text-align: left; font-size: 13px; color: var(--text); line-height: 1.7; margin-bottom: 10px; }
+.modal-status { font-size: 13px; font-weight: 600; min-height: 20px; margin-bottom: 10px; }
+.modal-status.ok { color: #7ee2a8; }
+.modal-status.err { color: #ff8484; }
+.modal-actions { display: flex; gap: 8px; justify-content: center; }
+.modal-actions .btn-ghost { flex: 0 0 auto; padding: 8px 16px; }
 
 /* ---------- status / messages ---------- */
 .msg { font-size: 12.5px; color: var(--muted); margin: 8px 0; min-height: 18px; }
@@ -122,3 +137,14 @@ input[type=text].num { flex: none; max-width: 90px; text-align: right; }
 .sep[data-collapse].open .chev { transform: rotate(90deg); opacity: 1; }
 .collapse-content { max-height: 0; overflow: hidden; opacity: 0; transition: max-height 0.25s ease, opacity 0.2s ease; }
 .collapse-content.open { max-height: 1000px; opacity: 1; }
+
+/* ---------- Zone section cards ---------- */
+.zone-card { display: flex; align-items: center; gap: 6px; padding: 8px 4px; border-radius: 10px; }
+.zone-card:hover { background: #19273c; }
+.zone-card select { flex: 0 0 92px; min-width: 0; padding: 6px 4px; }
+.zone-card input[type=number] { flex: 0 0 52px; padding: 6px 2px; text-align: center; }
+.zone-card input[type=color] { flex: none; width: 40px; height: 30px; }
+.zone-card input[type=range] { flex: 1; min-width: 40px; }
+.zone-card .z-pct { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 36px; text-align: right; font-size: 12px; }
+.zone-card .z-del { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 8px; background: #1d2b3f; border: 1px solid var(--border); color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; }
+.zone-card .z-del:hover { color: #ff8484; border-color: #ff8484; }

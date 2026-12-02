@@ -76,10 +76,37 @@
 #define WEB_DNS_PORT      53
 
 /* ----------------------- LED rail ------------------------- */
-#define LED_COUNT          3        /* WS2812B LEDs on the rail                  */
+#define LED_COUNT          3        /* WS2812B LEDs on the rail (legacy default) */
+#define LEDS_MAX           30       /* frame-buffer ceiling across all zones     */
 #define DEF_LEDS_ON        0        /* rail off by default                       */
 #define DEF_LEDS_COLOR     0xFF0000 /* packed 0xRRGGBB                           */
 #define DEF_LEDS_BRIGHT    100      /* 0..100 percent                            */
+
+/* ---------------- Zone lights (dynamic strip) ---------------- */
+/* One strip, an ordered list of zones - the wire order is the list order.
+ * Each zone: role, LED count, color and idle brightness. Roles:
+ *   STATIC      - color x brightness whenever the master power is on
+ *   BRAKE       - dark at idle, full brightness while hard decel lasts
+ *   FLASH_BRAKE - rapid flash while hard decel lasts (racer style)
+ *   F1          - 4 Hz rain-light blink while the car is staged (at rest)
+ * The default single static zone (3 LEDs) reproduces the original rail. */
+#define LIGHT_ROLE_STATIC       0
+#define LIGHT_ROLE_BRAKE_LIGHTS 1  /* two sliders: idle + brake brightness */
+#define LIGHT_ROLE_FLASH_BRAKE  2  /* 10 Hz flash while braking            */
+#define LIGHT_ROLE_F1           3  /* 4 Hz blink while staged              */
+#define LIGHT_ZONES_MAX  6
+
+typedef struct {
+    int32_t role;            /* LIGHT_ROLE_x                                */
+    int32_t count;           /* LED count for this zone                     */
+    uint32_t color;          /* packed 0xRRGGBB                             */
+    int32_t bright;          /* static/idle brightness %, 0..100            */
+    int32_t brake_bright;    /* brake brightness % (brake-lights role)      */
+} light_zone_t;
+
+#define DEF_LIGHT_BRAKE_AXIS  0        /* 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z */
+#define DEF_LIGHT_BRAKE_G     35       /* trigger, g x100      */
+#define DEF_LIGHT_BRAKE_ON    1        /* brake feature 0/1    */
 
 /* ------------------------ Port (XTRA CH) ------------------------ */
 /* One shared IO whose function the user selects in the web UI - see
@@ -115,8 +142,13 @@
 #define CFG_GYRO_FS          "gyro_fs"        /* int32  deg/s: 250/500/1000/2000        */
 #define CFG_PROFILE          "profile"        /* int32  0 gen 1 drift 2 bash 3 custom   */
 #define CFG_LEDS_ON          "leds_on"        /* int32  0/1                             */
-#define CFG_LEDS_COLOR       "leds_color"     /* int32  packed 0xRRGGBB                 */
-#define CFG_LEDS_BRIGHT      "leds_bright"    /* int32  0..100 percent                  */
+#define CFG_LEDS_COLOR       "leds_color"     /* int32  packed 0xRRGGBB (legacy)        */
+#define CFG_LEDS_BRIGHT      "leds_bright"    /* int32  0..100 percent (legacy)         */
+#define CFG_LIGHT_ZONES      "light_zones"    /* blob   legacy zone array (pre-consolidation) */
+#define CFG_LIGHT_ZONES_V2   "light_zones2"   /* blob   light_zone_t array (current)          */
+#define CFG_LIGHT_ZONE_N     "light_zone_n"   /* int32  zones in use                          */
+#define CFG_LIGHT_BRAKE_AXIS "light_brk_axis" /* int32  0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z   */
+#define CFG_LIGHT_BRAKE_G    "light_brk_g"    /* int32  trigger, g x100 (set by calib)  */
 #define CFG_DEVICE_NAME      "dev_name"       /* string, max 20 chars (BLE + AP name)   */
 #define CFG_XTRA_MODE        "xtra_mode"      /* int32  PORT_MODE_x                     */
 #define CFG_XTRA_PIN         "xtra_pin"       /* int32  port GPIO (dev-only setting)    */
@@ -164,8 +196,13 @@ typedef struct {
     int32_t gyro_fs;         /* deg/s: 250/500/1000/2000 */
     int32_t profile;         /* 0 general, 1 drift, 2 bashing, 3 custom */
     int32_t leds_on;         /* 0/1 */
-    uint32_t leds_color;     /* packed 0xRRGGBB */
-    int32_t leds_bright;     /* 0..100 percent */
+    uint32_t leds_color;     /* packed 0xRRGGBB (legacy - migration source) */
+    int32_t leds_bright;     /* 0..100 percent (legacy - migration source) */
+    /* Zone lights: ordered list, wire order = list order */
+    light_zone_t light_zones[LIGHT_ZONES_MAX];
+    int32_t light_zone_n;    /* zones in use (0..LIGHT_ZONES_MAX) */
+    int32_t light_brake_axis;/* 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z (set by calib) */
+    int32_t light_brake_g;   /* decel trigger, g x100 */
     int32_t xtra_mode;       /* port function: PORT_MODE_x            */
     int32_t xtra_pin;        /* port GPIO (temporary dev setting)     */
     int32_t gps_units;       /* 0 = km/h, 1 = mph                     */
