@@ -143,6 +143,17 @@ colors, or feed the rail from an external supply (common ground still required).
 The XIAO ESP32C3 uses its native USB-Serial-JTAG for flashing - Windows should present
 a COM port automatically.
 
+### Flashing from the browser
+
+A web flasher can flash any board (gyroX, lap detector, lap base) straight from the
+browser - full image (bootloader + partition table + app), no toolchain install:
+
+**[Open the web flasher](https://mfaltys.github.io/gyroX/flash.html)**
+
+Desktop Chrome or Edge required (Web Serial). It pulls the latest release, detects the
+connected chip family, and refuses wrong-target flashes. If a board won't enter download
+mode automatically, hold its BOOT button while re-plugging.
+
 ## Project layout
 
 ```

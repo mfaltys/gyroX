@@ -1,7 +1,8 @@
-# Release pipeline: push a semver tag (v1.2.3) → build firmware in the
-# official ESP-IDF environment → attach the .bin (+ sha256 sidecar) to an
-# auto-generated GitHub Release. The BLE web page discovers releases via
-# the GitHub API - no manifest file to maintain.
+# Release pipeline: push a semver tag (v1.2.3) → build ALL firmware targets
+# (gyroX C3 + lap detector/base S3) in the official ESP-IDF environment →
+# attach the .bins (+ sha256 sidecars) to an auto-generated GitHub Release.
+# The BLE web page discovers releases via the GitHub API; the web flasher
+# (docs/flash.html) flashes full images from S3 - no manifest to maintain.
 name: Release
 
 on:
@@ -27,13 +28,45 @@ jobs:
           esp_idf_version: v6.0.1
           target: esp32c3
 
+      - name: Build lap_detector (ESP-IDF 6.0.1, esp32s3)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.1
+          target: esp32s3
+          path: apps/lap_detector
+
+      - name: Build lap_base (ESP-IDF 6.0.1, esp32s3)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v6.0.1
+          target: esp32s3
+          path: apps/lap_base
+
       - name: Collect artifacts
         run: |
           VERSION=$(git describe --tags --dirty --always)
           echo "Building version: $VERSION"
-          cp build/gyroX.bin "gyroX-${VERSION}.bin"
-          sha256sum "gyroX-${VERSION}.bin" > "gyroX-${VERSION}.bin.sha256"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+          # gyroX (C3): app.bin for BLE OTA + full-image parts for the web flasher
+          cp build/gyroX.bin "gyroX-${VERSION}.bin"
+          cp build/bootloader/bootloader.bin "gyroX-${VERSION}-bootloader.bin"
+          cp build/partition_table/partition-table.bin "gyroX-${VERSION}-partition-table.bin"
+
+          # Lap detector (S3)
+          cp apps/lap_detector/build/lap_detector.bin "lap_detector-${VERSION}.bin"
+          cp apps/lap_detector/build/bootloader/bootloader.bin "lap_detector-${VERSION}-bootloader.bin"
+          cp apps/lap_detector/build/partition_table/partition-table.bin "lap_detector-${VERSION}-partition-table.bin"
+
+          # Lap base (S3)
+          cp apps/lap_base/build/lap_base.bin "lap_base-${VERSION}.bin"
+          cp apps/lap_base/build/bootloader/bootloader.bin "lap_base-${VERSION}-bootloader.bin"
+          cp apps/lap_base/build/partition_table/partition-table.bin "lap_base-${VERSION}-partition-table.bin"
+
+          # sha256 sidecars for every artifact
+          for f in gyroX-${VERSION}*.bin lap_detector-${VERSION}*.bin lap_base-${VERSION}*.bin; do
+            sha256sum "$f" > "$f.sha256"
+          done
 
       - name: Create GitHub Release (release object + notes)
         uses: softprops/action-gh-release@v2
@@ -50,7 +83,7 @@ jobs:
         run: |
           n=5
           for attempt in $(seq 1 "$n"); do
-            if gh release upload "$VERSION" "gyroX-${VERSION}.bin" "gyroX-${VERSION}.bin.sha256" --clobber; then
+            if gh release upload "$VERSION" "gyroX-${VERSION}.bin" "gyroX-${VERSION}.bin.sha256" "lap_detector-${VERSION}.bin" "lap_detector-${VERSION}.bin.sha256" "lap_base-${VERSION}.bin" "lap_base-${VERSION}.bin.sha256" --clobber; then
               echo "uploaded release assets on attempt $attempt"
               exit 0
             fi
@@ -70,5 +103,16 @@ jobs:
 
       - name: Upload firmware to S3 (BLE page download source)
         run: |
+          # Legacy gyrox app.bin path - the BLE OTA page depends on it
           aws s3 cp "gyroX-${VERSION}.bin"        "s3://unixvoid-builds/gyrox/${VERSION}/app.bin"
           aws s3 cp "gyroX-${VERSION}.bin.sha256" "s3://unixvoid-builds/gyrox/${VERSION}/app.bin.sha256"
+
+          # Full-image parts for the web flasher (docs/flash.html), all targets
+          for t in gyrox:gyroX lap_detector:lap_detector lap_base:lap_base; do
+            prefix="${t%%:*}"; app="${t##*:}"
+            for part in "${app}-${VERSION}-bootloader.bin" "${app}-${VERSION}-bootloader.bin.sha256" \
+                        "${app}-${VERSION}-partition-table.bin" "${app}-${VERSION}-partition-table.bin.sha256" \
+                        "${app}-${VERSION}.bin" "${app}-${VERSION}.bin.sha256"; do
+              aws s3 cp "$part" "s3://unixvoid-builds/$prefix/${VERSION}/$part"
+            done
+          done

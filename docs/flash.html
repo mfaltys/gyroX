@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Flash gyroX, lap detector and lap base firmware directly from your browser.">
+  <title>gyroX | Firmware flasher</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    /* flasher page specifics (theme vars come from style.css) */
+    .flasher-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px 14px; margin: 14px 0; }
+    .flasher-panel h1 { font-size: 20px; margin: 0 0 4px; }
+    .flasher-panel .lede { font-size: 13px; color: var(--muted); margin: 0 0 14px; }
+    .target-cards { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 14px; }
+    .target-card { display: flex; align-items: center; gap: 10px; padding: 12px; background: #162438; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; user-select: none; }
+    .target-card:hover { background: #1b2c44; }
+    .target-card.active { border-color: var(--accent); background: #101c2b; }
+    .target-card input { accent-color: var(--accent); }
+    .target-card .t-name { font-size: 14px; font-weight: 700; }
+    .target-card .t-chip { font-size: 11px; color: var(--muted); }
+    .target-card .t-dot { margin-left: auto; width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
+    .target-card.active .t-dot { background: var(--accent); }
+    .flasher-field { display: flex; align-items: center; gap: 10px; margin: 12px 0; }
+    .flasher-field span { font-size: 13px; color: var(--text); min-width: 130px; }
+    .flasher-field select { flex: 1; }
+    .flash-actions { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+    esp-web-install-button { display: block; }
+    esp-web-install-button button { width: 100%; }
+    .flash-button { background: var(--accent); color: #002233; border: 1px solid var(--accent); border-radius: 10px; padding: 12px; font-size: 14px; font-weight: 700; cursor: pointer; }
+    .flash-button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .release-link { font-size: 12px; color: var(--accent); text-decoration: none; }
+    .compat-banner { display: none; margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: #2a1a10; border: 1px solid #8a6d2f; color: #f5a623; font-size: 12.5px; }
+    .compat-banner.show { display: block; }
+    details.boot-help { margin: 10px 0; font-size: 12.5px; color: var(--muted); }
+    details.boot-help summary { cursor: pointer; color: var(--text); font-weight: 600; }
+    details.boot-help p { margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="bar">
+      <div class="brand">gyro<span class="dot">X</span></div>
+      <div id="ver" class="pill">FLASH</div>
+    </header>
+
+    <section class="flasher-panel">
+      <h1>Flash gyroX firmware.</h1>
+      <p class="lede">Connect a board over USB and flash the full image (bootloader + partition table + app) straight from the browser. Desktop Chrome or Edge required.</p>
+
+      <div id="serialBanner" class="compat-banner">Web Serial is not available in this browser. Use desktop Chrome or Edge on Windows/Linux/ChromeOS.</div>
+
+      <div class="target-cards" id="targetCards" role="radiogroup" aria-label="Flash target">
+        <!-- target cards injected by flash.js -->
+      </div>
+
+      <div class="flasher-field">
+        <span>Firmware release</span>
+        <select id="releaseSelect" disabled>
+          <option>Fetching GitHub releases...</option>
+        </select>
+      </div>
+
+      <div class="flash-actions">
+        <esp-web-install-button id="espInstall" manifest="">
+          <button id="flashButton" slot="activate" type="button" class="flash-button" disabled>Select Device & Flash</button>
+        </esp-web-install-button>
+        <a class="release-link" id="releaseLink" href="https://github.com/mfaltys/gyroX/releases" target="_blank" rel="noreferrer">View release notes ↗</a>
+      </div>
+
+      <details class="boot-help">
+        <summary>Board won't enter flash mode?</summary>
+        <p>The S3 and C3 usually enter download mode automatically. If flashing doesn't start: hold the <b>BOOT</b> button while re-plugging the board, then retry. On the XIAO the BOOT button is on the back of the board.</p>
+      </details>
+    </section>
+
+    <footer class="footer" style="font-size: 12px; color: var(--muted); padding: 8px 2px;">
+      <a href="index.html" style="color: var(--accent); text-decoration: none;">← Back to the lap timer</a>
+      ·
+      <a href="https://github.com/mfaltys/gyroX" target="_blank" rel="noreferrer" style="color: var(--accent); text-decoration: none;">github.com/mfaltys/gyroX</a>
+    </footer>
+  </main>
+
+  <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
+  <script src="flash.js"></script>
+</body>
+</html>
