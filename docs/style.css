@@ -193,6 +193,13 @@ input:checked + .sl:after { transform: translateX(20px); }
 .lap-big-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .awake-pill { position: absolute; top: 8px; right: 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 8px; border-radius: 10px; background: var(--accent); color: #002233; display: none; }
 .awake-pill.on { display: inline-block; }
+
+/* Lap Timer status pills (device info + battery gauge) */
+.status-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; min-height: 26px; }
+.stat-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #101c2b; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.stat-pill.accent { color: var(--accent); border-color: var(--accent); }
+.stat-pill.warn { color: #f5a623; border-color: #8a6d2f; }
+.stat-pill svg { display: block; }
 .lap-big.flash { animation: lapFlash 0.7s ease; }
 @keyframes lapFlash {
   0%   { background: #1d3a54; border-color: var(--accent); }

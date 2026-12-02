@@ -26,6 +26,7 @@ export IDF_PATH="C:/esp/v6.0.1/esp-idf"
 export IDF_PYTHON_ENV_PATH="C:/Espressif/tools/python/v6.0.1/venv"
 export IDF_CCACHE_ENABLE=1
 export ESP_IDF_VERSION=6.0.1
+export ESP_ROM_ELF_DIR="C:/Espressif/tools/esp-rom-elfs/20241011"
 
 # ESP32-S3 uses the XTENSA toolchain (riscv kept for esp-rom-elf tools).
 export PATH="/c/Espressif/tools/xtensa-esp-elf/esp-15.2.0_20251204/xtensa-esp-elf/bin:$PATH"

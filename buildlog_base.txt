@@ -7,7 +7,7 @@ Executing "ninja all"...
 Bootloader binary size 0x5240 bytes. 0x2dc0 bytes (36%) free.
 [2/9] No install step for 'bootloader'
 [3/9] Completed 'bootloader'
-[4/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/ble_lap.c.obj
+[4/9] Building C object esp-idf/main/CMakeFiles/__idf_main.dir/status_led.c.obj
 [5/9] Linking C static library esp-idf\main\libmain.a
 [6/9] Generating esp-idf/esp_system/ld/sections.ld
 [7/9] Linking CXX executable lap_base.elf
@@ -18,7 +18,7 @@ Merged 3 ELF sections.
 Successfully created ESP32-S3 image.
 Generated C:/Users/mfaltys/Documents/gyroX/apps/lap_base/build/lap_base.bin
 [9/9] C:\WINDOWS\system32\cmd.exe /C "cd /D C:\Users\mfaltys\Documents\gyroX\apps\lap_base\build && C:\Espressif\tools\python\v6.0.1\venv\Scripts\python.exe C:/esp/v6.0.1/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 partition --type app C:/Users/mfaltys/Documents/gyroX/apps/lap_base/build/partition_table/partition-table.bin C:/Users/mfaltys/Documents/gyroX/apps/lap_base/build/lap_base.bin"
-lap_base.bin binary size 0x715f0 bytes. Smallest app partition is 0x100000 bytes. 0x8ea10 bytes (56%) free.
+lap_base.bin binary size 0x7b3b0 bytes. Smallest app partition is 0x100000 bytes. 0x84c50 bytes (52%) free.
 
 Project build complete. To flash, run:
  idf.py flash

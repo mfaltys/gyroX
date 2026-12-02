@@ -49,6 +49,7 @@ let lapNotifyResolve = null, lapNotifyBuf = '';
 let cars = {};  // car_mac -> {name, laps: []}
 let lapReconnectTimer = null;
 let lapManualDisconnect = false;
+let lapPollTimer = null;
 let connGen = 0;      // generation token - cancels superseded connect attempts
 let deviceVersion = null;   // firmware version reported by the device
 let releases = [];          // GitHub releases, newest first
@@ -156,9 +157,9 @@ function setLapConnectedUI(on) {
   lapConnected = on;
   el('btnLapConn').textContent = on ? 'Disconnect' : 'Connect to Base Station';
   el('btnLapConn').classList.toggle('disconnect', on);
-  el('lapStatus').textContent = on
-    ? 'Connected - waiting for laps…'
-    : 'Not connected - tap Connect and pick LapBase.';
+  el('lapStatus').innerHTML = on
+    ? '<span class="stat-pill accent">Connected</span><span class="stat-pill">waiting for laps…</span>'
+    : '<span class="stat-pill">Not connected - tap Connect and pick LapBase.</span>';
   el('btnLapClear').disabled = !on;
 }
 
@@ -182,6 +183,40 @@ function handleLapPayload(value) {
   } catch (e) {
     if (lapNotifyBuf.length > 600) lapNotifyBuf = '';
   }
+}
+
+/* Status pills - shared by connect and the periodic battery poll.
+ * Battery gauge: SVG fill bar sized by voltage (1S Li-ion 3.3-4.2 V)
+ * with color by state: green healthy / blue mid / orange low / red dead. */
+function batteryPillHtml(mv) {
+  const v = mv / 1000;
+  const pct = Math.max(0, Math.min(100, ((v - 3.3) / 0.9) * 100));
+  const fill = (18 * pct / 100).toFixed(1);
+  let color = '#ff8484';                          // < 3.50 V - nearly dead
+  if (v >= 3.95) color = '#7ee2a8';               // >= 3.95 V - healthy
+  else if (v >= 3.70) color = '#38bdf8';          // >= 3.70 V - mid
+  else if (v >= 3.50) color = '#f5a623';          // >= 3.50 V - getting low
+  const svg = '<svg width="22" height="11" viewBox="0 0 24 12">' +
+    '<rect x="0.5" y="0.5" width="20" height="11" rx="2.5" fill="none" stroke="currentColor"/>' +
+    '<rect x="21.5" y="3.5" width="2.5" height="5" rx="1" fill="currentColor"/>' +
+    '<rect x="2" y="2" width="' + fill + '" height="8" rx="1" fill="' + color + '"/>' +
+    '</svg>';
+  return '<span class="stat-pill">' + svg + '<span>' + v.toFixed(2) + 'V</span></span>';
+}
+
+function renderLapStatus(info) {
+  const carCount = info.car_count || 0;
+  /* info.version comes from git-describe and already includes the leading
+   * "v" - don't prepend another one, and trim the hash suffix for a
+   * compact pill ("lap_base v1.0.4-9"). */
+  const ver = String(info.version || '?').replace(/^v/, '').replace(/-g[0-9a-fA-F]+.*$/, '');
+  let html = '<span class="stat-pill accent">' + (info.model || 'lap_base') +
+    ' v' + ver + '</span>' +
+    '<span class="stat-pill">' + carCount + ' transponder' + (carCount !== 1 ? 's' : '') + ' tracked</span>';
+  if (info.battery_mv) {
+    html += batteryPillHtml(info.battery_mv);
+  }
+  el('lapStatus').innerHTML = html;
 }
 
 /* Connect-time snapshot: latest lap per car. Laps recorded before this
@@ -474,8 +509,8 @@ async function openLapConnection() {
   log('Connected to base station', 'ok');
   try {
     const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
-    el('lapStatus').textContent = 'Connected · ' + (info.model || 'lap_base') +
-      ' v' + (info.version || '?') + ' · ' + (info.car_count || 0) + ' car(s) tracked';
+    el('lapStatus').innerHTML = '';
+    renderLapStatus(info);
     log('Base station: ' + info.model + ' v' + info.version, 'ok');
   } catch (e) { /* status stays generic */ }
   /* Pull the latest-lap snapshot: laps recorded before this connection
@@ -499,6 +534,17 @@ async function openLapConnection() {
     }
     window.speechSynthesis.speak(u);
   }
+  /* Battery/status poll: re-read device info every 60 s while connected.
+   * The device info read carries battery_mv - the base refreshes its ADC
+   * sample every 30 s, so 60 s always sees a fresh value. */
+  if (lapPollTimer) clearInterval(lapPollTimer);
+  lapPollTimer = setInterval(async () => {
+    if (!lapConnected || !lapChrInfo) return;
+    try {
+      const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
+      renderLapStatus(info);
+    } catch (e) { /* transient GATT hiccup - next poll retries */ }
+  }, 60000);
   return true;
 }
 
@@ -507,6 +553,7 @@ function onLapDisconnected() {
   log('Base station link lost', 'err');
   lapServer = null;
   lapChrInfo = null; lapChrData = null; lapChrCtrl = null;
+  if (lapPollTimer) { clearInterval(lapPollTimer); lapPollTimer = null; }
   setLapConnectedUI(false);
   if (lapDevice && !lapManualDisconnect) {
     /* Keep the device object - Web Bluetooth can reconnect to a remembered
@@ -522,7 +569,7 @@ function onLapDisconnected() {
  * Cancelled by a manual disconnect or a fresh requestDevice. */
 function scheduleLapReconnect() {
   if (!lapDevice || lapReconnectTimer) return;
-  el('lapStatus').textContent = 'Link lost - auto-reconnecting…';
+  el('lapStatus').innerHTML = '<span class="stat-pill warn">Link lost - auto-reconnecting…</span>';
   lapReconnectTimer = setTimeout(async () => {
     lapReconnectTimer = null;
     if (!lapDevice || lapManualDisconnect) return;
@@ -539,6 +586,7 @@ function scheduleLapReconnect() {
 function disconnectLapTimer() {
   lapManualDisconnect = true;
   if (lapReconnectTimer) { clearTimeout(lapReconnectTimer); lapReconnectTimer = null; }
+  if (lapPollTimer) { clearInterval(lapPollTimer); lapPollTimer = null; }
   connGen++;
   setLapConnectedUI(false);
   if (lapDevice && lapDevice.gatt.connected) lapDevice.gatt.disconnect();
@@ -577,7 +625,7 @@ async function clearLaps() {
   const remaining = Object.keys(cars).length;
   if (remaining) {
     el('lapMsg').textContent = 'Clear sent - device still reports laps';
-    log('Clear sent but device still reports ' + remaining + ' car(s) - check base logs', 'err');
+    log('Clear sent but device still reports ' + remaining + ' transponder(s) - check base logs', 'err');
   } else {
     el('lapBigTime').textContent = '--';
     el('lapBigSub').textContent = 'all laps cleared';

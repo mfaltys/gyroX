@@ -22,6 +22,7 @@ export IDF_PATH="C:/esp/v6.0.1/esp-idf"
 export IDF_PYTHON_ENV_PATH="C:/Espressif/tools/python/v6.0.1/venv"
 export IDF_CCACHE_ENABLE=1
 export ESP_IDF_VERSION=6.0.1
+export ESP_ROM_ELF_DIR="C:/Espressif/tools/esp-rom-elfs/20241011"
 
 export PATH="/c/Espressif/tools/ccache/4.12.1/ccache-4.12.1-windows-x86_64:$PATH"
 export PATH="/c/Espressif/tools/cmake/4.0.3/bin:$PATH"

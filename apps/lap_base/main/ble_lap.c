@@ -9,6 +9,7 @@
 
 #include "ble_lap.h"
 #include "lap_store.h"
+#include "battery.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -124,6 +125,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 total += store->cars[i].total_laps;
             }
             cJSON_AddNumberToObject(r, "total_laps", total);
+            cJSON_AddNumberToObject(r, "battery_mv", (double)battery_get_mv());
             char *json = cJSON_PrintUnformatted(r);
             cJSON_Delete(r);
             if (!json) return BLE_ATT_ERR_INSUFFICIENT_RES;

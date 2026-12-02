@@ -12,6 +12,8 @@
 #include "ble_lap.h"
 #include "i2c_slave.h"
 #include "lap_store.h"
+#include "battery.h"
+#include "status_led.h"
 
 #include <esp_log.h>
 #include <esp_err.h>
@@ -120,6 +122,13 @@ void app_main(void)
     ESP_LOGI(TAG, "Lap Base Station starting (ESP32-S3)");
 
     nvs_safe_init();
+
+    /* Status LED: blue = device is on (more status colors later) */
+    status_led_init();
+    status_led_set(0, 0, 255);
+
+    /* Battery monitor: 220k/220k divider on D8, refreshed every 30 s */
+    battery_init();
 
     /* Start the base station task */
     xTaskCreate(base_task, "base", 4096, NULL, 5, NULL);
