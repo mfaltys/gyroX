@@ -15,18 +15,21 @@ const FIRMWARE_BASE_URL = 'https://unixvoid-builds.s3.amazonaws.com';
  * flash with a family-mismatch message. */
 const TARGETS = {
   gyrox: {
+    name: 'gyroX',
     label: 'gyroX · RC car gyro',
     chipFamily: 'ESP32-C3',
     s3prefix: 'gyrox',
     app: 'gyroX.bin',
   },
   detector: {
+    name: 'Lap Detector',
     label: 'Lap Detector',
     chipFamily: 'ESP32-S3',
     s3prefix: 'lap_detector',
     app: 'lap_detector.bin',
   },
   base: {
+    name: 'Lap Base Station',
     label: 'Lap Base Station',
     chipFamily: 'ESP32-S3',
     s3prefix: 'lap_base',
@@ -67,7 +70,10 @@ function createManifest(release, targetId) {
   const t = TARGETS[targetId];
   const base = targetBaseUrl(release, targetId);
   return URL.createObjectURL(new Blob([JSON.stringify({
-    name: 'gyroX',
+    /* name is what esp-web-tools shows in the install dialog - it must
+     * reflect the SELECTED target or the dialog misleadingly says
+     * "Install gyroX" while flashing detector firmware. */
+    name: t.name,
     version: release.tag_name,
     new_install_prompt_erase: true,
     builds: [{
