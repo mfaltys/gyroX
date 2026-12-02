@@ -2,11 +2,11 @@
 
 # gyroX
 
-**Open-source RC car gyro & lap-timing system**
+Steering gyro + lap timer for RC cars
 
 [![Latest release](https://img.shields.io/github/v/release/mfaltys/gyroX?include_prereleases&label=release&color=38bdf8)](https://github.com/mfaltys/gyroX/releases)
+[![gyroX Web Config](https://img.shields.io/badge/gyroX_web_config-38bdf8)](https://mfaltys.github.io/gyroX/)
 [![Web flasher](https://img.shields.io/badge/⚡_web_flasher-38bdf8)](https://mfaltys.github.io/gyroX/flash.html)
-[![Web lap timer](https://img.shields.io/badge/⏱_web_lap_timer-38bdf8)](https://mfaltys.github.io/gyroX/)
 
 *ESP-IDF 6.0.1 · Seeed XIAO ESP32-C3 / S3*
 
@@ -14,28 +14,34 @@
 
 ---
 
-## What is it?
+gyroX is a small steering gyro for RC cars, built on a Seeed XIAO ESP32-C3 and an
+MPU-6050. It goes between your ELRS receiver and the steering servo: it reads the
+receiver PWM, adds yaw correction from the gyro, and drives the servo.
 
-**gyroX** is a tiny steering gyro for RC cars built around a **Seeed XIAO ESP32C3** and an
-**MPU-6050**. It sits **between your ELRS PWM receiver and the steering servo**, reads the
-receiver PWM, adds gyro-based yaw correction, and drives the servo.
+```
+Receiver (PWM) ──┐
+                 ├─ XIAO ESP32C3 ──► Servo
+MPU-6050 (I2C) ─┘        (gyro mixing)
+```
 
-Settings are configured over a self-hosted Wi-Fi AP + web UI. The AP is off by default:
-**hold the XIAO boot button for ~3 s after power-up** to bring it up, and it is gone again
-after a power cycle.
+Settings live in a web UI the board hosts over Wi-Fi. The AP is off by default - hold
+the XIAO boot button for ~3 s after power-up to turn it on, and it goes away again on
+the next power cycle.
 
-The same repo now also ships a **lap-timing system** for RC racing:
+There's also a lap timer in here now. Two more boards:
 
-| Target | Chip | What it does |
+| Target | Chip | Job |
 |---|---|---|
-| `gyroX` | ESP32-C3 | Steering gyro — the original firmware |
-| `lap_detector` | ESP32-S3 | BLE transponder at the start/finish line — detects passes, reports laps over I2C |
-| `lap_base` | ESP32-S3 | Base station — collects laps over I2C, serves them to your phone over BLE GATT |
+| `gyroX` | ESP32-C3 | the steering gyro itself |
+| `lap_detector` | ESP32-S3 | sits at the start/finish line, watches for the car's BLE beacon to come around |
+| `lap_base` | ESP32-S3 | takes the passes over I2C, hands lap times to your phone over BLE |
 
-**[Web lap timer](https://mfaltys.github.io/gyroX/)** — connect from your phone: live laps, big readout, voice callouts ·
-**[Web flasher](https://mfaltys.github.io/gyroX/flash.html)** — flash any board from the browser, no toolchain needed
+Both lap timer tools run in the browser, nothing to install:
 
-Firmware targets **ESP-IDF 6.0.1** (ESP-IDF 5.x works too).
+- [Web lap timer](https://mfaltys.github.io/gyroX/) - open it on your phone for live lap times, and it'll call out laps over TTS if you turn that on
+- [Web flasher](https://mfaltys.github.io/gyroX/flash.html) - flashes any of the three boards over USB
+
+Firmware targets ESP-IDF 6.0.1 (5.x works too).
 
 ## Releasing a new version
 
@@ -46,31 +52,23 @@ git tag -a v1.0.2 -m "v1.0.2"
 git push origin main v1.0.2
 ```
 
-The tag push triggers CI (~20 min): it builds all three firmware targets (gyroX, lap
-detector, lap base), attaches the app `.bin`s to a GitHub Release and uploads them to S3.
-Update from the phone via the web UI
-(Firmware tab) or flash over USB. Published tags are immutable - never re-point one.
-
-```
-Receiver (PWM) ──┐
-                 ├─ XIAO ESP32C3 ──► Servo
-MPU-6050 (I2C) ─┘        (gyro mixing)
-```
+The tag triggers CI (~20 min): it builds all three targets, attaches the app bins to a
+GitHub Release, and uploads the flasher parts to S3. Phone OTA updates pull from S3.
+Published tags are immutable - never re-point one.
 
 ## Features
 
-- PWM input decode (ELRS steering channel) with signal-lost failsafe → steering centers
-- MPU-6050 gyro: yaw-rate reading, zero-rate calibration stored in NVS
-- Two mixing modes:
-  - **Rate:** steering correction proportional to yaw rate (deg/s)
-  - **Heading hold:** holds a heading (target captured with "Reset heading-hold target")
+- PWM input decode (ELRS steering channel); signal-lost failsafe centers the steering
+- MPU-6050 gyro, zero-rate calibration stored in NVS
+- Two mixing modes: rate (correction proportional to yaw rate) and heading hold
+  (target captured with "Reset heading-hold target")
 - Adjustable gain, axis reversing, deadband, trim, servo min/center/max (µs)
 - Tuning profiles - General / Drift / Bashing / Custom - one tap in the web UI
-- Advanced sensor settings: gyro DLPF bandwidth and full-scale range, applied live
-- 3× WS2812B LED rail (XIAO D6): on/off, color and brightness from the web UI, saved in NVS
-- Firmware update (OTA) from the web UI - upload the .bin over the AP, no USB needed
-- Web UI at `http://192.168.4.1/` while in AP mode; captive portal DNS included
-- All settings saved in NVS and survive reboots
+- Gyro DLPF bandwidth and full-scale range, applied live
+- 3x WS2812B LED rail on D6, on/off + color + brightness from the web UI
+- OTA firmware updates over the AP web UI
+- Web UI at http://192.168.4.1/ while in AP mode, captive portal DNS included
+- Settings survive reboots (NVS)
 - 100 Hz control loop
 
 ## Wiring (suggested defaults)
@@ -168,19 +166,15 @@ colors, or feed the rail from an external supply (common ground still required).
 
 ## Build & flash
 
-The XIAO ESP32C3 uses its native USB-Serial-JTAG for flashing - Windows should present
-a COM port automatically.
+The XIAO boards use their native USB-Serial-JTAG for flashing - Windows should show a
+COM port automatically.
 
 ### Flashing from the browser
 
-A web flasher can flash any board (gyroX, lap detector, lap base) straight from the
-browser - full image (bootloader + partition table + app), no toolchain install:
-
-**[Open the web flasher](https://mfaltys.github.io/gyroX/flash.html)**
-
-Desktop Chrome or Edge required (Web Serial). It pulls the latest release, detects the
-connected chip family, and refuses wrong-target flashes. If a board won't enter download
-mode automatically, hold its BOOT button while re-plugging.
+Easier: the [web flasher](https://mfaltys.github.io/gyroX/flash.html) flashes any of
+the three boards over USB - full image (bootloader + partition table + app), pulled
+from the latest release. Desktop Chrome or Edge only. If a board won't enter download
+mode, hold its BOOT button while re-plugging.
 
 ## Project layout
 
@@ -190,7 +184,7 @@ gyroX/
 ├── sdkconfig.defaults      # ESP-IDF sdkconfig overrides (esp32c3, 4 MB, custom partitions)
 ├── partitions.csv          # NVS + dual OTA app slots (ota_0/ota_1) + otadata
 ├── README.md
-├── main/
+├── main/                   # gyroX firmware (ESP32-C3)
 │   ├── CMakeLists.txt
 │   ├── app_main.c          # entry point: boot-button monitor (3 s hold), gyro cal, mixer task
 │   ├── config.h / config.c # NVS settings with first-boot defaults
@@ -203,6 +197,11 @@ gyroX/
 │   ├── web/index.html      # web UI (embedded at build time)
 │   ├── web/style.css
 │   └── cjson.c / cjson.h   # vendored cJSON (MIT, Dave Gamble et al.)
+├── apps/
+│   ├── lap_detector/       # line detector firmware (ESP32-S3)
+│   └── lap_base/           # base station firmware (ESP32-S3)
+├── docs/                   # GitHub Pages: lap timer UI + web flasher
+└── tools/                  # icon generator etc.
 ```
 
 ## Notes & limitations
