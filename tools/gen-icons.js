@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /* Generates the gyroX icon set into docs/:
- *   icon-192/512.png        - "any" icons (dark tile + sky-blue X)
- *   icon-maskable-192/512   - maskable variants (art inside the 80% safe zone)
+ *   icon-192/512.png        - "any" icons (transparent background + sky-blue X)
+ *   icon-maskable-192/512   - maskable variants (same art, extra safe-zone margin)
  *   favicon-32.png          - browser tab icon
  *
- * The art is drawn procedurally (anti-aliased X on the brand's dark tile),
- * so no image editor is involved and the set is reproducible with
- *   node tools/gen-icons.js
+ * The art is drawn procedurally (anti-aliased X on a transparent
+ * background), so no image editor is involved and the set is reproducible
+ * with:  node tools/gen-icons.js
  */
 const zlib = require('zlib');
 const fs = require('fs');
@@ -60,7 +60,6 @@ function encodePNG(w, h, rgba) {
 }
 
 /* ---------- icon renderer ---------- */
-const BG = [11, 16, 22];        /* #0b1016 - page background */
 const ACCENT = [56, 189, 248];  /* #38bdf8 - the brand X */
 
 function distToSeg(px, py, ax, ay, bx, by) {
@@ -71,9 +70,8 @@ function distToSeg(px, py, ax, ay, bx, by) {
   return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
-/* Dark tile + anti-aliased X built from two round-capped diagonal strokes.
- * marginPct keeps the art inside the maskable safe zone; strokePct is the
- * full stroke width as a fraction of the canvas. */
+/* Anti-aliased X built from two round-capped diagonal strokes on a fully
+ * transparent background - only the stroke carries color/alpha. */
 function renderX(size, marginPct, strokePct) {
   const img = Buffer.alloc(size * size * 4);
   const m = size * marginPct;
@@ -90,10 +88,10 @@ function renderX(size, marginPct, strokePct) {
         a = Math.max(a, Math.min(1, Math.max(0, hw + 0.5 - d)));
       }
       const i = (y * size + x) * 4;
-      img[i]     = Math.round(BG[0] * (1 - a) + ACCENT[0] * a);
-      img[i + 1] = Math.round(BG[1] * (1 - a) + ACCENT[1] * a);
-      img[i + 2] = Math.round(BG[2] * (1 - a) + ACCENT[2] * a);
-      img[i + 3] = 255;
+      img[i]     = ACCENT[0];
+      img[i + 1] = ACCENT[1];
+      img[i + 2] = ACCENT[2];
+      img[i + 3] = Math.round(a * 255);   /* alpha = coverage; transparent elsewhere */
     }
   }
   return img;
