@@ -171,17 +171,31 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             }
 
             cJSON *cmd = cJSON_GetObjectItem(root, "cmd");
-            const char *cmd_s = cmd && cJSON_IsString(cmd) ? cmd->valuestring : "";
+            /* Copy the command BEFORE cJSON_Delete - cmd_s would dangle
+             * into freed heap otherwise (symptom: garbage command name and
+             * a spurious write-not-permitted for perfectly valid payloads,
+             * which is exactly what the rejected-cmd log caught). */
+            char cmd_s[16] = {0};
+            if (cmd && cJSON_IsString(cmd) && cmd->valuestring) {
+                strncpy(cmd_s, cmd->valuestring, sizeof(cmd_s) - 1);
+            }
             cJSON_Delete(root);
 
             if (strcmp(cmd_s, "clear_laps") == 0) {
                 lap_store_clear();
                 ESP_LOGI(TAG, "Lap data cleared via BLE");
-                const char *resp = "{\"ok\":true}";
-                notify_json(conn_handle, s_chr_data_handle, resp);
+                /* No response notification on purpose: the write response itself
+                 * tells the client it worked, and skipping the notify removes a
+                 * notification/write-response race that can wedge Android GATT. */
                 return 0;
             }
 
+            /* Unknown command - log the payload so a misbehaving client is
+             * visible in the logs. This path answers ATT 0x03 (write not
+             * permitted), which Chrome surfaces as "GATT operation not
+             * permitted" - so this log line IS the diagnosis. */
+            ESP_LOGW(TAG, "LAP_CONTROL: rejected cmd '%s' (payload: %s)",
+                     cmd_s, (char *)buf);
             return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
         }
         return BLE_ATT_ERR_ATTR_NOT_FOUND;

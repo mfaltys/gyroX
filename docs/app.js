@@ -47,6 +47,8 @@ let lapChrInfo = null, lapChrData = null, lapChrCtrl = null;
 let lapConnected = false;
 let lapNotifyResolve = null, lapNotifyBuf = '';
 let cars = {};  // car_mac -> {name, laps: []}
+let lapReconnectTimer = null;
+let lapManualDisconnect = false;
 let connGen = 0;      // generation token - cancels superseded connect attempts
 let deviceVersion = null;   // firmware version reported by the device
 let releases = [];          // GitHub releases, newest first
@@ -414,6 +416,8 @@ async function openConnection() {
 async function connectLapTimer() {
   if (!navigator.bluetooth) { log('Web Bluetooth not available - use Chrome/Edge on Android', 'err'); return; }
   if (lapConnected) { disconnectLapTimer(); return; }
+  lapManualDisconnect = false;
+  if (lapReconnectTimer) { clearTimeout(lapReconnectTimer); lapReconnectTimer = null; }
   try {
     log('Requesting base station…');
     lapDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [LAP_SVC_UUID] }] });
@@ -481,13 +485,41 @@ async function openLapConnection() {
 
 function onLapDisconnected() {
   if (!lapConnected) return;
-  log('Base station disconnected', 'err');
-  lapDevice = null; lapServer = null;
+  log('Base station link lost', 'err');
+  lapServer = null;
   lapChrInfo = null; lapChrData = null; lapChrCtrl = null;
   setLapConnectedUI(false);
+  if (lapDevice && !lapManualDisconnect) {
+    /* Keep the device object - Web Bluetooth can reconnect to a remembered
+     * device without re-prompting the picker. The base kept timing while
+     * the link was down; the snapshot restores everything on rejoin. */
+    scheduleLapReconnect();
+  } else {
+    lapDevice = null;
+  }
+}
+
+/* Auto-reconnect loop: retry every 3s until the base is back in range.
+ * Cancelled by a manual disconnect or a fresh requestDevice. */
+function scheduleLapReconnect() {
+  if (!lapDevice || lapReconnectTimer) return;
+  el('lapStatus').textContent = 'Link lost - auto-reconnecting…';
+  lapReconnectTimer = setTimeout(async () => {
+    lapReconnectTimer = null;
+    if (!lapDevice || lapManualDisconnect) return;
+    try {
+      await openLapConnection();
+      log('Base station reconnected - laps stored while away are restored', 'ok');
+    } catch (e) {
+      log('Reconnect failed: ' + e.message + ' - retrying…', 'err');
+      scheduleLapReconnect();
+    }
+  }, 3000);
 }
 
 function disconnectLapTimer() {
+  lapManualDisconnect = true;
+  if (lapReconnectTimer) { clearTimeout(lapReconnectTimer); lapReconnectTimer = null; }
   connGen++;
   setLapConnectedUI(false);
   if (lapDevice && lapDevice.gatt.connected) lapDevice.gatt.disconnect();
@@ -508,8 +540,12 @@ async function clearLaps() {
     setTimeout(() => { el('lapMsg').textContent = ''; }, 1500);
     log('Laps cleared', 'ok');
   } catch (e) {
-    el('lapMsg').textContent = 'Clear failed: ' + e.message;
-    log('Clear failed: ' + e.message, 'err');
+    /* Surface the full error - most GATT failures here mean the phone's
+     * link to the base dropped (range). Auto-reconnect will restore. */
+    const desc = (e.name || 'Error') + ': ' + e.message;
+    el('lapMsg').textContent = 'Clear failed: ' + desc;
+    log('Clear failed: ' + desc, 'err');
+    log('If this keeps failing the link likely dropped - wait for auto-reconnect, then retry', 'err');
   }
 }
 

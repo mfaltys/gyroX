@@ -20,10 +20,15 @@ extern "C" {
  * ENDS when it falls below LAP_RSSI_EXIT. The wide gap prevents the
  * boundary chatter you get when RSSI noise (+/-3-5 dB) sits on one hard
  * threshold (the car flapping IDLE->APPROACHING->complete every ~2 s).
- * Tune per track: ENTER must sit well below a real line-crossing peak
- * but well above an idle car parked a couple meters away. */
-#define LAP_RSSI_ENTER   -65   /* car is arriving at the line */
-#define LAP_RSSI_EXIT    -78   /* car has cleared the line */
+ *
+ * Tuned for FIELD use (open track): passes at moderate distance from the
+ * detector must still cross ENTER. In the workshop peaks hit -40s; on a
+ * track the peak depends on how far the car passes from the antenna -
+ * if detector logs show real passes with NO "approaching" line, lower
+ * ENTER by a few dB. EXIT must stay well below ENTER (hysteresis gap)
+ * and below the "car parked at the other end of the track" level. */
+#define LAP_RSSI_ENTER   -72   /* car is arriving at the line */
+#define LAP_RSSI_EXIT    -82   /* car has cleared the line */
 
 /* Timing */
 #define LAP_MIN_LAP_MS   2000  /* Minimum lap time to ignore double-triggers */
