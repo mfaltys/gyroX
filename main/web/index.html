@@ -118,9 +118,8 @@
           <label>Power</label>
           <label class="switch"><input type="checkbox" id="mLedsOn"><span class="sl"></span></label>
         </div>
-        <div class="sep">Sections (wire order = list order)</div>
+        <div class="sep" title="Sections light in the order listed, starting from the data-wire end of the strip.">Sections</div>
         <div id="zoneList"></div>
-        <div class="msg" style="margin:2px 0 0;">Brake-light sections: first slider = cruising, second = braking.</div>
         <div class="row">
           <button id="btnZoneAdd" class="btn-full">+ Add section</button>
         </div>
@@ -559,7 +558,7 @@ el('mLedsOn').addEventListener('change', saveCfg);
 /* ---------- Zone sections (dynamic strip) ---------- */
 let zones = [];
 let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
-const ZONE_ROLES = [[0, 'Static'], [1, 'Taillights'], [2, 'Brake lights'], [3, 'Flash brake'], [4, 'F1 light']];
+const ZONE_ROLES = [[0, 'Static'], [1, 'Brake lights'], [2, 'Flash brake'], [3, 'F1 light']];
 function renderZones() {
   const list = el('zoneList');
   list.innerHTML = '';
@@ -567,7 +566,7 @@ function renderZones() {
     const card = document.createElement('div');
     card.className = 'zone-card';
     const sel = document.createElement('select');
-    sel.title = 'Section type';
+    sel.title = 'Section type - how this group of LEDs behaves';
     ZONE_ROLES.forEach(([v, t]) => {
       const o = document.createElement('option');
       o.value = v;
@@ -580,16 +579,17 @@ function renderZones() {
     count.min = '0';
     count.max = '24';
     count.value = z.count;
-    count.title = 'LED count';
+    count.title = 'LEDs in this section - sections light in the order listed, from the data-wire end of the strip';
     const color = document.createElement('input');
     color.type = 'color';
     color.value = '#' + Number(z.color).toString(16).padStart(6, '0');
+    color.title = 'Section color';
     const bright = document.createElement('input');
     bright.type = 'range';
     bright.min = '0';
     bright.max = '100';
     bright.value = z.bright;
-    bright.title = 'Cruising brightness';
+    bright.title = 'Brightness while cruising (idle)';
     const pct = document.createElement('span');
     pct.className = 'z-pct';
     pct.textContent = z.bright + '%';
@@ -598,7 +598,7 @@ function renderZones() {
     brk.min = '0';
     brk.max = '100';
     brk.value = z.brake_bright;
-    brk.title = 'Braking brightness';
+    brk.title = 'Brightness while braking (Brake lights sections only)';
     brk.style.display = (z.role === 1) ? '' : 'none';
     const bpct = document.createElement('span');
     bpct.className = 'z-pct';

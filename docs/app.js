@@ -490,12 +490,21 @@ async function connectAny() {
         await sleep(800);
       }
     }
-    try { await server.getPrimaryService(SVC_UUID); product = 'gyro'; }
-    catch (_) {
-      try { await server.getPrimaryService(LAP_SVC_UUID); product = 'lap'; }
-      catch (_) { product = null; }
+    /* Probe which product answered. Service discovery can fail transiently
+     * right after connect() resolves (same Android gremlin as the link
+     * drops above) - retry the pair before giving up, with an honest
+     * error: the device is fine, it just wasn't ready. */
+    for (let probe = 1; probe <= 3 && !product; probe++) {
+      try { await server.getPrimaryService(SVC_UUID); product = 'gyro'; break; }
+      catch (_) { /* not the gyroX service (yet) - try the lap one */ }
+      try { await server.getPrimaryService(LAP_SVC_UUID); product = 'lap'; break; }
+      catch (_) { /* neither seen this round */ }
+      if (probe < 3) {
+        log('Service probe ' + probe + ' failed - device not ready, retrying…');
+        await sleep(500);
+      }
     }
-    if (!product) throw new Error('Not a gyroX or LapBase device');
+    if (!product) throw new Error('Not a gyroX or LapBase device - it may not be ready yet, try again');
 
     if (product === 'gyro') {
       if (connected) {
@@ -1009,7 +1018,7 @@ el('mLedsOn').addEventListener('change', () => { if (connected) saveCfg(); });
 /* ---------- Zone sections (dynamic strip) ---------- */
 let zones = [];
 let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
-const ZONE_ROLES = [[0, 'Static'], [1, 'Taillights'], [2, 'Brake lights'], [3, 'Flash brake'], [4, 'F1 light']];
+const ZONE_ROLES = [[0, 'Static'], [1, 'Brake lights'], [2, 'Flash brake'], [3, 'F1 light']];
 function pushZ() { if (connected) saveCfg(); }
 function renderZones() {
   const list = el('zoneList');
@@ -1018,7 +1027,7 @@ function renderZones() {
     const card = document.createElement('div');
     card.className = 'zone-card';
     const sel = document.createElement('select');
-    sel.title = 'Section type';
+    sel.title = 'Section type - how this group of LEDs behaves';
     ZONE_ROLES.forEach(([v, t]) => {
       const o = document.createElement('option');
       o.value = v;
@@ -1031,16 +1040,17 @@ function renderZones() {
     count.min = '0';
     count.max = '24';
     count.value = z.count;
-    count.title = 'LED count';
+    count.title = 'LEDs in this section - sections light in the order listed, from the data-wire end of the strip';
     const color = document.createElement('input');
     color.type = 'color';
     color.value = '#' + Number(z.color).toString(16).padStart(6, '0');
+    color.title = 'Section color';
     const bright = document.createElement('input');
     bright.type = 'range';
     bright.min = '0';
     bright.max = '100';
     bright.value = z.bright;
-    bright.title = 'Cruising brightness';
+    bright.title = 'Brightness while cruising (idle)';
     const pct = document.createElement('span');
     pct.className = 'z-pct';
     pct.textContent = z.bright + '%';
@@ -1049,7 +1059,7 @@ function renderZones() {
     brk.min = '0';
     brk.max = '100';
     brk.value = z.brake_bright;
-    brk.title = 'Braking brightness';
+    brk.title = 'Brightness while braking (Brake lights sections only)';
     brk.style.display = (z.role === 1) ? '' : 'none';
     const bpct = document.createElement('span');
     bpct.className = 'z-pct';
