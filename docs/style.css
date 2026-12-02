@@ -183,6 +183,10 @@ input:checked + .sl:after { transform: translateX(20px); }
 /* Lap Timer: compact toggle + inline voice picker */
 .voice-row { display: flex; align-items: center; gap: 10px; flex: 1; justify-content: flex-end; }
 .voice-row select { flex: 1; min-width: 0; max-width: 220px; }
+/* Auto-announce: voice picker + volume slider share one line */
+.voice-line label { min-width: 44px; }
+.voice-line select { flex: 1 1 auto; min-width: 110px; max-width: 190px; }
+.voice-line input[type=range] { flex: 1 1 70px; min-width: 60px; }
 .switch.sm { width: 36px; height: 20px; }
 .switch.sm .sl:after { width: 16px; height: 16px; left: 2px; bottom: 2px; }
 .switch.sm input:checked + .sl:after { transform: translateX(16px); }

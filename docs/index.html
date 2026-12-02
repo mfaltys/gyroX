@@ -225,9 +225,11 @@
             <label>Say lap number</label>
             <label class="switch sm"><input type="checkbox" id="mSpeakNum"><span class="sl"></span></label>
           </div>
-          <div class="row">
+          <div class="row voice-line">
             <label>Voice</label>
             <select id="mVoice"><option value="">Default voice</option></select>
+            <input type="range" id="mVoiceVol" min="0" max="100" step="5" value="100" aria-label="Voice volume">
+            <span id="mVoiceVolVal" class="vnum">100%</span>
           </div>
           <div class="row">
             <label>Keep screen awake</label>

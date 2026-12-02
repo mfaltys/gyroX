@@ -329,6 +329,10 @@ function updateBigLap(carName, lapNumber, ms, flash) {
   }
 }
 
+/* Voice volume slider (0-100) -> Web Speech volume (0-1). One helper so
+ * every callout (laps, connect greeting, voice sample) tracks the slider. */
+function ttsVolume() { return el('mVoiceVol').value / 100; }
+
 /* Core TTS: announce one lap. Returns false if TTS is unavailable.
  * Works without a fresh user gesture as long as the page has had one
  * (the Connect click qualifies) - Chrome blocks only gestureless pages.
@@ -366,6 +370,7 @@ function speakLap(carName, lapNumber, lapTimeMs) {
     if (v) utterance.voice = v;
   }
   utterance.rate = 1.0;
+  utterance.volume = ttsVolume();
   /* Flush the queue before speaking: a new lap always supersedes the
    * previous callout, and a stalled utterance anywhere in the queue
    * delays every announcement after it - the #1 cause of laggy TTS.
@@ -532,6 +537,7 @@ async function openLapConnection() {
       const v = window.speechSynthesis.getVoices().find(v => v.name === voiceName);
       if (v) u.voice = v;
     }
+    u.volume = ttsVolume();
     window.speechSynthesis.speak(u);
   }
   /* Battery/status poll: re-read device info every 60 s while connected.
@@ -1349,10 +1355,23 @@ el('mVoice').addEventListener('change', (e) => {
     const u = new SpeechSynthesisUtterance('Voice set. Ready to time some laps.');
     const v = window.speechSynthesis.getVoices().find(v => v.name === e.target.value);
     if (v) { u.voice = v; u.lang = v.lang; }
+    u.volume = ttsVolume();
     window.speechSynthesis.cancel();   /* don't queue behind a pending lap callout */
     window.speechSynthesis.speak(u);
   }
 });
+
+/* Voice volume - 0-100 slider next to the voice picker. Persists across
+ * sessions; absent key keeps the HTML default of 100% so existing users
+ * hear no change. */
+const savedVol = localStorage.getItem('gyrox_voice_vol');
+if (savedVol !== null) el('mVoiceVol').value = Math.min(100, Math.max(0, Number(savedVol)));
+el('mVoiceVolVal').textContent = el('mVoiceVol').value + '%';
+el('mVoiceVol').addEventListener('input', (e) => {
+  el('mVoiceVolVal').textContent = e.target.value + '%';
+  localStorage.setItem('gyrox_voice_vol', e.target.value);
+});
+el('mVoiceVol').addEventListener('change', (e) => log('TTS volume set to ' + e.target.value + '%'));
 
 /* Disable lap buttons until connected */
 el('btnLapClear').disabled = true;
