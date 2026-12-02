@@ -548,16 +548,9 @@ function disconnectLapTimer() {
 
 async function clearLaps() {
   if (!lapConnected || !lapChrCtrl) return;
-  if (!confirm('Clear all lap data? This cannot be undone.')) return;
+  if (!confirm('Clear all lap data? Lap numbering restarts at 1. This cannot be undone.')) return;
   try {
     await lapChrCtrl.writeValue(new TextEncoder().encode(JSON.stringify({ cmd: 'clear_laps' })));
-    cars = {};
-    renderLapList();
-    el('lapBigTime').textContent = '--';
-    el('lapBigSub').textContent = 'all laps cleared';
-    el('lapMsg').textContent = 'All laps cleared';
-    setTimeout(() => { el('lapMsg').textContent = ''; }, 1500);
-    log('Laps cleared', 'ok');
   } catch (e) {
     /* Surface the full error - most GATT failures here mean the phone's
      * link to the base dropped (range). Auto-reconnect will restore. */
@@ -565,7 +558,33 @@ async function clearLaps() {
     el('lapMsg').textContent = 'Clear failed: ' + desc;
     log('Clear failed: ' + desc, 'err');
     log('If this keeps failing the link likely dropped - wait for auto-reconnect, then retry', 'err');
+    return;
   }
+  /* Verify by re-reading the device snapshot: the device is the source of
+   * truth, and this guarantees the browser session resets even if a stray
+   * notification or an auto-reconnect races the clear. Reset local state
+   * FIRST, then let the snapshot rebuild it with whatever the device
+   * actually has (ideally: nothing). */
+  cars = {};
+  await sleep(150);   /* let the base settle its store */
+  try {
+    const snapshot = await lapChrData.readValue();
+    handleLapPayload(snapshot);
+  } catch (e) {
+    log('Post-clear snapshot read failed: ' + e.message, 'err');
+  }
+  renderLapList();
+  const remaining = Object.keys(cars).length;
+  if (remaining) {
+    el('lapMsg').textContent = 'Clear sent - device still reports laps';
+    log('Clear sent but device still reports ' + remaining + ' car(s) - check base logs', 'err');
+  } else {
+    el('lapBigTime').textContent = '--';
+    el('lapBigSub').textContent = 'all laps cleared';
+    el('lapMsg').textContent = 'All laps cleared - session reset';
+    log('Laps cleared - session reset (numbering restarts at 1)', 'ok');
+  }
+  setTimeout(() => { el('lapMsg').textContent = ''; }, 2500);
 }
 
 function onDisconnected() {
