@@ -81,7 +81,7 @@ function createManifest(release, targetId) {
       parts: [
         { path: base + '/bootloader.bin', offset: 0x0 },
         { path: base + '/partition-table.bin', offset: 0x8000 },
-        { path: base + '/' + t.app, offset: 0x10000 },
+        { path: base + '/app.bin', offset: 0x10000 },
       ],
     }],
   })], { type: 'application/json' }));

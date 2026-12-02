@@ -107,12 +107,16 @@ jobs:
           aws s3 cp "gyroX-${VERSION}.bin"        "s3://unixvoid-builds/gyrox/${VERSION}/app.bin"
           aws s3 cp "gyroX-${VERSION}.bin.sha256" "s3://unixvoid-builds/gyrox/${VERSION}/app.bin.sha256"
 
-          # Full-image parts for the web flasher (docs/flash.html), all targets
+          # Full-image parts for the web flasher (docs/flash.html), all targets.
+          # Destination keys are GENERIC (bootloader.bin / partition-table.bin /
+          # app.bin) - the flasher manifest constructs part URLs from
+          # <prefix>/<version>/<generic-name>, so keep them in sync.
           for t in gyrox:gyroX lap_detector:lap_detector lap_base:lap_base; do
             prefix="${t%%:*}"; app="${t##*:}"
-            for part in "${app}-${VERSION}-bootloader.bin" "${app}-${VERSION}-bootloader.bin.sha256" \
-                        "${app}-${VERSION}-partition-table.bin" "${app}-${VERSION}-partition-table.bin.sha256" \
-                        "${app}-${VERSION}.bin" "${app}-${VERSION}.bin.sha256"; do
-              aws s3 cp "$part" "s3://unixvoid-builds/$prefix/${VERSION}/$part"
-            done
+            aws s3 cp "${app}-${VERSION}-bootloader.bin"             "s3://unixvoid-builds/$prefix/${VERSION}/bootloader.bin"
+            aws s3 cp "${app}-${VERSION}-bootloader.bin.sha256"      "s3://unixvoid-builds/$prefix/${VERSION}/bootloader.bin.sha256"
+            aws s3 cp "${app}-${VERSION}-partition-table.bin"        "s3://unixvoid-builds/$prefix/${VERSION}/partition-table.bin"
+            aws s3 cp "${app}-${VERSION}-partition-table.bin.sha256" "s3://unixvoid-builds/$prefix/${VERSION}/partition-table.bin.sha256"
+            aws s3 cp "${app}-${VERSION}.bin"                        "s3://unixvoid-builds/$prefix/${VERSION}/app.bin"
+            aws s3 cp "${app}-${VERSION}.bin.sha256"                 "s3://unixvoid-builds/$prefix/${VERSION}/app.bin.sha256"
           done
