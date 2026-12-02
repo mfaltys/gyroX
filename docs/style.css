@@ -26,6 +26,9 @@ body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-
 .btn-conn { font-size: 13px; font-weight: 700; padding: 6px 14px; border-radius: 10px; background: var(--accent); color: #002233; border: 1px solid var(--accent); cursor: pointer; white-space: nowrap; }
 .btn-conn:hover { background: #4ecbff; }
 .btn-conn.disconnect { background: #1d2b3f; color: var(--text); border-color: var(--border); font-weight: 600; }
+/* The header pill used to own margin-left:auto (pushing the connect button
+ * to the right edge) - it's gone now, so the header buttons carry it. */
+#btnConn, #btnLapConn { margin-left: auto; }
 
 /* ---------- status / messages ---------- */
 .msg { font-size: 12.5px; color: var(--muted); margin: 8px 0; min-height: 18px; }
@@ -169,13 +172,11 @@ input[type=text].num { flex: none; max-width: 90px; text-align: right; }
 .gyro-switch input:checked + .gs-track::after { transform: translateX(14px); background: #002233; }
 .gyro-switch input:disabled + .gs-track { opacity: 0.4; }
 
-/* disconnected: dim + lock gyroX-device-dependent content. The Lap Timer
-   tab runs on its own BLE connection, so its tab button and panel stay
-   fully interactive while everything else waits for a car connection. */
+/* disconnected: dim + lock gyroX-device-dependent content while waiting
+   for a car connection. */
 .shell > :not(.bar) { transition: opacity 0.2s ease; }
-.shell.off nav.tabs > .tab:not([data-tab="laptimer"]) { opacity: 0.45; pointer-events: none; user-select: none; }
+.shell.off nav.tabs > .tab { opacity: 0.45; pointer-events: none; user-select: none; }
 .shell.off #tab-drive,
-.shell.off #tab-leds,
 .shell.off #tab-advanced { opacity: 0.45; pointer-events: none; user-select: none; }
 
 
@@ -222,3 +223,75 @@ input[type=text].num { flex: none; max-width: 90px; text-align: right; }
 }
 
 .log .info { color: var(--muted); }
+
+/* ---------- Landing: product picker + view switching ---------- */
+/* One page, three views: landing (product choice), gyroX (tabs), lap.
+ * The URL hash is the source of truth (#gyro / #lap, empty = landing) so
+ * the Android back button and bookmarks work for free. */
+#view-landing, #view-gyro, #view-lap { display: none; }
+body.view-landing #view-landing,
+body.view-gyro #view-gyro,
+body.view-lap #view-lap { display: block; }
+
+body.view-landing #btnConn,
+body.view-lap #btnConn { display: none; }
+body.view-landing .gyro-switch,
+body.view-lap .gyro-switch { display: none !important; }  /* beats the inline style set on connect */
+body:not(.view-gyro) #status { display: none; }
+
+.back-btn { display: none; width: 32px; height: 32px; flex: none; align-items: center; justify-content: center;
+  background: #1d2b3f; border: 1px solid var(--border); border-radius: 9px; color: var(--text);
+  font-size: 19px; line-height: 1; cursor: pointer; padding: 0 0 2px 0; }
+.back-btn:hover { background: #24364c; }
+body:not(.view-landing) .back-btn { display: inline-flex; }
+
+.product-cards { display: flex; flex-direction: column; gap: 14px; padding: 26px 2px 6px; }
+.product-card { position: relative; display: flex; align-items: center; gap: 14px; width: 100%;
+  text-align: left; background: #1d2b3f; border: 1px solid var(--border); border-radius: 16px;
+  padding: 18px 16px; color: var(--text); cursor: pointer; font: inherit; }
+.product-card:hover { background: #24364c; }
+.product-card:active { transform: scale(0.985); }
+.pc-icon { width: 46px; height: 46px; flex: none; display: flex; align-items: center; justify-content: center;
+  background: rgba(78, 203, 255, 0.12); border-radius: 12px; color: var(--accent); }
+.pc-icon svg { width: 26px; height: 26px; display: block; }
+.pc-text { display: flex; flex-direction: column; min-width: 0; padding-right: 40px; }
+.pc-title { font-size: 17px; font-weight: 800; letter-spacing: 0.2px; }
+.pc-sub { font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.4; }
+.pc-state { position: absolute; top: 10px; right: 14px; display: flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: 600; color: var(--muted); max-width: 45%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-state.on { color: #39d98a; }
+.pc-state.on::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #39d98a; flex: none; }
+.landing-hint { text-align: center; color: var(--muted); }
+
+/* ---------- Splash hero + device tray ---------- */
+/* gyroX is the product; the LapBase is a companion feature. The hero
+ * carries the brand moment; the tray below is a live device dock only -
+ * rows exist while their link is up and vanish when it drops, so the
+ * Connect button stays the single obvious path back into a product. */
+.splash-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 34px 2px 6px; }
+.splash-icon { width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;
+  background: rgba(78, 203, 255, 0.12); border-radius: 18px; color: var(--accent); }
+.splash-icon svg { width: 36px; height: 36px; }
+.splash-tag { font-size: 13px; color: var(--muted); }
+.splash-cta { width: min(100%, 280px); margin-top: 8px; }
+.dev-tray { margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+.tray-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; padding: 0 2px; }
+/* Family branding: inside the lap view the header reads "gyroX Lap Timer". */
+body.view-lap .brand::after { content: ' Lap Timer'; font-weight: 500; }
+/* The lap connect/disconnect lives in the header (top right) inside the
+ * lap view - mirroring the gyroX page - and the in-content row is gone. */
+#btnLapConn { display: none; }
+body.view-lap #btnLapConn { display: inline-block; }
+
+/* Dev view: browse the product pages with no device attached. The flag
+ * lives in localStorage; dev mode also unlocks the tab bar + panels that
+ * the disconnected dimming locks. */
+#devLink { color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 12px; }
+#devNav { display: flex; justify-content: center; gap: 10px; margin-top: 10px; }
+#devNav a { color: var(--accent); text-decoration: none; font-size: 13px; padding: 6px 14px;
+  background: #1d2b3f; border: 1px solid var(--border); border-radius: 9px; }
+#devNav a:hover { background: #24364c; }
+body.dev .shell.off nav.tabs > .tab,
+body.dev .shell.off #tab-drive,
+body.dev .shell.off #tab-advanced { opacity: 1; pointer-events: auto; user-select: auto; }

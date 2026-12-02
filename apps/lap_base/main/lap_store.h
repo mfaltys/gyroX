@@ -18,6 +18,9 @@ extern "C" {
 #define LAP_STORE_MAX_CARS   8   /* Max cars tracked simultaneously */
 #define LAP_STORE_MAX_LAPS   10  /* Rolling laps per car */
 #define LAP_CAR_NAME_MAX     21  /* Null-padded gyroX device name */
+/* A car counts as "on the track" if it crossed the line within this
+ * window; used for the live car count in the BLE info snapshot. */
+#define LAP_STORE_ACTIVE_WINDOW_MS  300000  /* 5 minutes */
 
 /* Single lap entry */
 typedef struct {
@@ -76,6 +79,10 @@ void lap_store_clear_car(const char *car_mac);
 
 /* Get number of tracked cars. */
 uint8_t lap_store_get_car_count(void);
+
+/* Number of cars that crossed the line within window_ms of now_ms.
+ * Timestamps are ms since boot (the same clock lap_store_add receives). */
+uint8_t lap_store_count_active(uint32_t now_ms, uint32_t window_ms);
 
 #ifdef __cplusplus
 }

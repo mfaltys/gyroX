@@ -77,6 +77,61 @@ function setStatus(text, cls) {
   s.className = 'msg' + (cls ? ' ' + cls : '');
 }
 
+/* ---------------- Product views (landing / gyroX / lap) ------------ */
+/* One page, three views switched by a body class. The URL hash is the
+ * source of truth (#gyro / #lap, empty = landing) so the Android back
+ * button and bookmarks work for free. Connections are NOT dropped when
+ * returning to the landing - both BLE links can run at once (base
+ * station timing laps while a car is being re-tuned). */
+function applyViewFromHash() {
+  const h = (location.hash || '').replace(/^#/, '');
+  const view = (h === 'lap' || h === 'gyro') ? h : 'landing';
+  document.body.classList.toggle('view-landing', view === 'landing');
+  document.body.classList.toggle('view-gyro', view === 'gyro');
+  document.body.classList.toggle('view-lap', view === 'lap');
+  window.scrollTo(0, 0);
+}
+function go(view) {
+  if (location.hash === '#' + view) applyViewFromHash();
+  else location.hash = view;   /* fires hashchange -> applyViewFromHash */
+}
+window.addEventListener('hashchange', applyViewFromHash);
+
+/* Landing cards show live connection state (device name + green dot).
+ * The tray lists ONLY live connections: disconnect and the row hides
+ * again. A ghost row for a dead link would compete with the primary
+ * Connect button for clicks - keeping the tray live-only means there is
+ * always exactly one obvious path back into a product. */
+function updateCards() {
+  const gc = el('gyroCardState');
+  if (gc) {
+    gc.textContent = connected ? ((device && device.name) || 'Connected') : '';
+    gc.classList.toggle('on', connected);
+  }
+  const lc = el('lapCardState');
+  if (lc) {
+    lc.textContent = lapConnected ? ((lapDevice && lapDevice.name) || 'Connected') : '';
+    lc.classList.toggle('on', lapConnected);
+  }
+  const gyroRow = el('cardGyro'), lapRow = el('cardLap'), tray = el('devTray');
+  if (gyroRow) gyroRow.style.display = connected ? '' : 'none';
+  if (lapRow) lapRow.style.display = lapConnected ? '' : 'none';
+  if (tray) tray.style.display = (connected || lapConnected) ? '' : 'none';
+}
+
+/* Dev view: browse both product pages with no device attached. The flag
+ * persists across visits - this is a development affordance, not a user
+ * path. Dev mode also unlocks the tab bar while disconnected. */
+function applyDevMode() {
+  let dev = false;
+  try { dev = localStorage.getItem('gyrox_dev') === '1'; } catch (_) {}
+  document.body.classList.toggle('dev', dev);
+  const nav = el('devNav');
+  if (nav) nav.style.display = dev ? '' : 'none';
+  const link = el('devLink');
+  if (link) link.textContent = dev ? 'dev view: on' : 'dev view';
+}
+
 /* -------- Command transport (JSON over CONFIG characteristic) ----- */
 /* Promise registered BEFORE the write so a fast response is never
  * missed. Responses arrive as notifications on 0xA102. */
@@ -128,10 +183,8 @@ function setConnectedUI(on) {
   if (!on) {
     deviceVersion = null;
     bleVer = 1;
-    el('ver').textContent = 'BLE';
-    el('ver').classList.remove('connected');
     el('otaInstalled').textContent = '-';
-    setStatus('Not connected - tap Connect and pick gyroX.');
+    setStatus('Not connected - tap Connect and pick a device.');
   }
   el('btnSave').disabled = !on;
   el('btnCal').disabled = !on;
@@ -155,16 +208,18 @@ function setConnectedUI(on) {
   el('swGyro').disabled = !on;
   el('swGyro').closest('.gyro-switch').style.display = on ? '' : 'none';
   updateOtaStatus();
+  updateCards();
 }
 
 function setLapConnectedUI(on) {
   lapConnected = on;
-  el('btnLapConn').textContent = on ? 'Disconnect' : 'Connect to Base Station';
+  el('btnLapConn').textContent = on ? 'Disconnect' : 'Connect';
   el('btnLapConn').classList.toggle('disconnect', on);
   el('lapStatus').innerHTML = on
     ? '<span class="stat-pill accent">Connected</span><span class="stat-pill">waiting for laps…</span>'
-    : '<span class="stat-pill">Not connected - tap Connect and pick LapBase.</span>';
+    : '<span class="stat-pill">Not connected - tap Connect and pick a device.</span>';
   el('btnLapClear').disabled = !on;
+  updateCards();
 }
 
 function cfgNotifyHandler(ev) { onChrCfgValue(ev.target.value); }
@@ -209,14 +264,19 @@ function batteryPillHtml(mv) {
 }
 
 function renderLapStatus(info) {
-  const carCount = info.car_count || 0;
+  /* active_count = cars that crossed the line within the last 5 minutes
+   * (computed on the base); fall back to the cumulative car_count on
+   * older base firmware that doesn't send the field. */
+  const carCount = (info.active_count !== undefined)
+    ? info.active_count
+    : (info.car_count || 0);
   /* info.version comes from git-describe and already includes the leading
    * "v" - don't prepend another one, and trim the hash suffix for a
    * compact pill ("lap_base v1.0.4-9"). */
   const ver = String(info.version || '?').replace(/^v/, '').replace(/-g[0-9a-fA-F]+.*$/, '');
   let html = '<span class="stat-pill accent">' + (info.model || 'lap_base') +
     ' v' + ver + '</span>' +
-    '<span class="stat-pill">' + carCount + ' transponder' + (carCount !== 1 ? 's' : '') + ' tracked</span>';
+    '<span class="stat-pill">' + carCount + ' active transponder' + (carCount !== 1 ? 's' : '') + '</span>';
   if (info.battery_mv) {
     html += batteryPillHtml(info.battery_mv);
   }
@@ -386,19 +446,71 @@ function speakLap(carName, lapNumber, lapTimeMs) {
   return true;
 }
 
-async function connect() {
+/* One connect entry point for both products: the picker lists every
+ * device advertising either service; after the link is up, probe the
+ * GATT table to see which product answered and route from there. Device
+ * names can't be trusted for this ("airboat small" is a gyroX) - the
+ * service UUID is the only reliable identifier. Both UUIDs were granted
+ * by the request filters, so the probe is allowed to read either. */
+async function connectAny() {
   if (!navigator.bluetooth) { log('Web Bluetooth not available - use Chrome/Edge on Android', 'err'); return; }
-  if (connected) { disconnect(); return; }
+  let dev = null;
   try {
     log('Requesting device…');
-    device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC_UUID] }] });
-    device.addEventListener('gattserverdisconnected', onDisconnected);
-    await openConnection();
+    dev = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [SVC_UUID] }, { services: [LAP_SVC_UUID] }],
+    });
   } catch (e) {
     log('Connection failed: ' + e.message, 'err');
-    if (device) try { device.gatt.disconnect(); } catch (_) {}
-    device = null; server = null;
-    setConnectedUI(false);
+    return;
+  }
+
+  let server = null, product = null;
+  try {
+    /* Link up (3 tries - Android Chrome sporadically drops the first
+     * GATT connect), then ask the device what it is. */
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        log(attempt === 1 ? 'Connecting…' : 'Connect attempt ' + attempt + '…');
+        server = await dev.gatt.connect();
+        if (!server.connected) throw new Error('Link dropped during connect');
+        break;
+      } catch (e) {
+        if (attempt === 3) throw e;
+        await sleep(800);
+      }
+    }
+    try { await server.getPrimaryService(SVC_UUID); product = 'gyro'; }
+    catch (_) {
+      try { await server.getPrimaryService(LAP_SVC_UUID); product = 'lap'; }
+      catch (_) { product = null; }
+    }
+    if (!product) throw new Error('Not a gyroX or LapBase device');
+
+    if (product === 'gyro') {
+      if (connected) {
+        if (device && device.id === dev.id) { go('gyro'); return; }  /* same car - just enter */
+        disconnect();   /* switching to a different car */
+      }
+      device = dev;
+      dev.addEventListener('gattserverdisconnected', onDisconnected);
+      await openConnection();
+      if (connected) go('gyro');
+    } else {
+      if (lapConnected) {
+        if (lapDevice && lapDevice.id === dev.id) { go('lap'); return; }
+        disconnectLapTimer();   /* switching to a different base */
+      }
+      lapManualDisconnect = false;
+      if (lapReconnectTimer) { clearTimeout(lapReconnectTimer); lapReconnectTimer = null; }
+      lapDevice = dev;
+      dev.addEventListener('gattserverdisconnected', onLapDisconnected);
+      await openLapConnection();
+      if (lapConnected) go('lap');
+    }
+  } catch (e) {
+    log('Connection failed: ' + e.message, 'err');
+    try { dev.gatt.disconnect(); } catch (_) {}
   }
 }
 
@@ -447,13 +559,11 @@ async function openConnection() {
     deviceVersion = info.version || null;
     bleVer = info.ble_ver || 1;
     if (deviceVersion) {
-      el('ver').textContent = shortVer(deviceVersion);
       el('otaInstalled').textContent = deviceVersion;
     }
     log('Firmware ' + deviceVersion + ' (ble protocol v' + bleVer + ')', 'ok');
   } catch (e) { /* pill stays generic */ }
   await loadCfg();
-  updatePill();
   /* One-shot health check - a snapshot, not a live feed (see refreshState). */
   try { await refreshState(); }
   catch (e) { log('State read failed: ' + e.message, 'err'); }
@@ -463,24 +573,8 @@ async function openConnection() {
   return true;
 }
 
-/* ---------------------- Lap Timer Connect / Disconnect ---------------------- */
-async function connectLapTimer() {
-  if (!navigator.bluetooth) { log('Web Bluetooth not available - use Chrome/Edge on Android', 'err'); return; }
-  if (lapConnected) { disconnectLapTimer(); return; }
-  lapManualDisconnect = false;
-  if (lapReconnectTimer) { clearTimeout(lapReconnectTimer); lapReconnectTimer = null; }
-  try {
-    log('Requesting base station…');
-    lapDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [LAP_SVC_UUID] }] });
-    lapDevice.addEventListener('gattserverdisconnected', onLapDisconnected);
-    await openLapConnection();
-  } catch (e) {
-    log('Connection failed: ' + e.message, 'err');
-    if (lapDevice) try { lapDevice.gatt.disconnect(); } catch (_) {}
-    lapDevice = null; lapServer = null;
-    setLapConnectedUI(false);
-  }
-}
+/* Lap Timer connect is handled by the unified connectAny() - the product
+ * is identified by probing the GATT table once the link is up. */
 
 async function openLapConnection() {
   const dev = lapDevice;
@@ -697,7 +791,6 @@ async function saveDeviceName() {
   try {
     const r = await sendCommand({ cmd: 'set_config', device_name: name });
     if (!r.ok) throw new Error(r.error || 'save failed');
-    updatePill();
     log('Device name saved: "' + (name || 'gyroX') + '" - picker shows it after you disconnect, AP name after reboot', 'ok');
   } catch (e) {
     log('Name save failed: ' + e.message, 'err');
@@ -726,11 +819,9 @@ function shortVer(v) {
   return v.length > 12 ? v.slice(0, 12) + '…' : v;
 }
 
-/* Header pill: device name + firmware version (matters with multiple cars) */
-function updatePill() {
-  const n = el('fDevName').value.trim() || 'gyroX';
-  el('ver').textContent = n + ' · ' + shortVer(deviceVersion);
-}
+/* Device name saves to NVS; it shows on the landing card once connected
+ * and in the BLE picker after disconnect (a connected device doesn't
+ * advertise), so there is no live header display anymore. */
 
 function collectCfg() {
   return {
@@ -1292,7 +1383,7 @@ function applyPortState(s) {
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 /* --------------------------- Wiring ------------------------------- */
-el('btnConn').addEventListener('click', connect);
+el('btnConn').addEventListener('click', () => { if (connected) disconnect(); else connectAny(); });
 el('btnSave').addEventListener('click', saveCfg);
 el('btnLoad').addEventListener('click', loadCfg);
 el('btnCal').addEventListener('click', calibrate);
@@ -1325,6 +1416,7 @@ el('btnGpsReset').addEventListener('click', async () => {
 });
 el('mPortMode').addEventListener('change', async () => {
   const m = Number(el('mPortMode').value);
+  if (!connected) applyPortMode();   /* dev browsing: switch panels locally, the save no-ops */
   try {
     const r = await sendCommand({ cmd: 'set_config', xtra_mode: m });
     if (!r.ok) throw new Error(r.error || 'rejected');
@@ -1363,8 +1455,22 @@ el('swGyro').addEventListener('change', (e) => toggleGyro(e.target.checked));
 el('otaVersion').addEventListener('change', updateOtaStatus);
 el('btnRollback').addEventListener('click', rollbackNow);
 
+/* Landing view: product cards + back button */
+el('cardGyro').addEventListener('click', () => { if (connected) go('gyro'); else connectAny(); });
+el('cardLap').addEventListener('click', () => { if (lapConnected) go('lap'); else connectAny(); });
+el('btnConnectAny').addEventListener('click', connectAny);
+el('btnHome').addEventListener('click', () => go('landing'));
+el('devLink').addEventListener('click', (e) => {
+  e.preventDefault();
+  let dev = false;
+  try { dev = localStorage.getItem('gyrox_dev') === '1'; } catch (_) {}
+  try { localStorage.setItem('gyrox_dev', dev ? '0' : '1'); } catch (_) {}
+  applyDevMode();
+});
+applyDevMode();
+
 /* Lap Timer event listeners */
-el('btnLapConn').addEventListener('click', connectLapTimer);
+el('btnLapConn').addEventListener('click', () => { if (lapConnected) disconnectLapTimer(); else connectAny(); });
 el('btnLapClear').addEventListener('click', clearLaps);
 
 /* Auto-announce toggle persists across sessions (localStorage) */
@@ -1496,6 +1602,10 @@ el('btnLapClear').disabled = true;
 /* ---------------------------- Init -------------------------------- */
 setConnectedUI(false);
 setLapConnectedUI(false);
-log('Ready. Tap Connect and pick gyroX.');
-if (!navigator.bluetooth) log('Web Bluetooth not available in this browser - use Chrome/Edge on Android.', 'err');
+applyViewFromHash();
+log('Ready - tap Connect a device and pick yours.');
+if (!navigator.bluetooth) {
+  el('btnConnectAny').disabled = true;
+  log('Web Bluetooth not available in this browser - use Chrome/Edge on Android.', 'err');
+}
 

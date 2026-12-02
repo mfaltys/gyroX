@@ -2,12 +2,22 @@
  *
  * Adapted from the gyroX LED rail driver (proven WS2812B timing on this
  * toolchain): 8 MHz RMT ticks, one continuous 24-bit frame + one long
- * latch, GRB color order. */
+ * latch, GRB color order.
+ *
+ * On top of the steady color (status_led_set), the LED can run one-shot
+ * pulses: status_led_pulse() crossfades from the steady color to the
+ * pulse color and back over duration_ms - a soft "breath" of color with
+ * no hard edges, rather than a blink. Pulses are advanced by calling
+ * status_led_service() from a periodic loop. Everything runs in the
+ * caller's context (base_task drives both the I2C callbacks and the
+ * service tick), so there is no cross-task locking. */
 
 #include "status_led.h"
 
+#include <math.h>
 #include <esp_log.h>
 #include <esp_err.h>
+#include <esp_timer.h>
 #include <driver/rmt_tx.h>
 #include <driver/gpio.h>
 
@@ -18,12 +28,26 @@ static const char *TAG = "STATUS_LED";
 
 /* Global brightness cap: a WS2812B at full intensity is far brighter than
  * a status LED needs to be (and brutal at 2 am in a dark pit area). All
- * colors passed to status_led_set() are scaled by this percentage. */
-#define STATUS_LED_BRIGHTNESS_PCT 20
+ * colors passed to status_led_set()/status_led_pulse() are scaled by this
+ * percentage; a pulse peaks at exactly what status_led_set() would show. */
+#define STATUS_LED_BRIGHTNESS_PCT 10
 
 static rmt_channel_handle_t s_chan = NULL;
 static rmt_encoder_handle_t s_copy_enc = NULL;
 static rmt_symbol_word_t s_frame[25];   /* 24 data bits + latch */
+
+/* Steady color - what the LED shows between pulses. */
+static uint8_t s_steady[3] = {0, 0, 0};
+
+/* One-shot pulse state: started by status_led_pulse(), advanced by
+ * status_led_service(). Colors are blended full-scale; the brightness
+ * cap is applied once, when the frame is built. */
+static struct {
+    bool active;
+    uint8_t color[3];
+    uint32_t duration_ms;
+    int64_t started_us;
+} s_pulse;
 
 static void build_frame(uint8_t r, uint8_t g, uint8_t b)
 {
@@ -54,6 +78,19 @@ static void push_frame(void)
     if (rmt_transmit(s_chan, s_copy_enc, s_frame, sizeof(s_frame), &tx) == ESP_OK) {
         rmt_tx_wait_all_done(s_chan, -1);
     }
+}
+
+/* Push one frame with the global brightness cap applied. */
+static void show(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (!s_chan) {
+        return;
+    }
+    r = (uint8_t)(((uint32_t)r * STATUS_LED_BRIGHTNESS_PCT) / 100);
+    g = (uint8_t)(((uint32_t)g * STATUS_LED_BRIGHTNESS_PCT) / 100);
+    b = (uint8_t)(((uint32_t)b * STATUS_LED_BRIGHTNESS_PCT) / 100);
+    build_frame(r, g, b);
+    push_frame();
 }
 
 void status_led_init(void)
@@ -90,14 +127,52 @@ void status_led_init(void)
 
 void status_led_set(uint8_t r, uint8_t g, uint8_t b)
 {
-    if (!s_chan) {
+    s_steady[0] = r;
+    s_steady[1] = g;
+    s_steady[2] = b;
+    show(r, g, b);
+}
+
+void status_led_pulse(uint8_t r, uint8_t g, uint8_t b, uint32_t duration_ms)
+{
+    if (duration_ms == 0) {
         return;
     }
-    /* Apply the global brightness cap so every status color stays
-     * comfortable - callers pass full-scale colors and don't care. */
-    r = (uint8_t)(((uint32_t)r * STATUS_LED_BRIGHTNESS_PCT) / 100);
-    g = (uint8_t)(((uint32_t)g * STATUS_LED_BRIGHTNESS_PCT) / 100);
-    b = (uint8_t)(((uint32_t)b * STATUS_LED_BRIGHTNESS_PCT) / 100);
-    build_frame(r, g, b);
-    push_frame();
+    /* Just record the request - the next service tick picks it up. A new
+     * pulse preempts a running one (its window restarts). */
+    s_pulse.color[0] = r;
+    s_pulse.color[1] = g;
+    s_pulse.color[2] = b;
+    s_pulse.duration_ms = duration_ms;
+    s_pulse.started_us = esp_timer_get_time();
+    s_pulse.active = true;
+}
+
+void status_led_service(void)
+{
+    if (!s_chan || !s_pulse.active) {
+        return;
+    }
+
+    int64_t elapsed_us = esp_timer_get_time() - s_pulse.started_us;
+    int64_t duration_us = (int64_t)s_pulse.duration_ms * 1000;
+    if (elapsed_us >= duration_us) {
+        /* Window over - settle back on the steady color. */
+        s_pulse.active = false;
+        show(s_steady[0], s_steady[1], s_steady[2]);
+        return;
+    }
+
+    /* Eased crossfade: intensity follows sin^2(pi * t), a smooth rise and
+     * fall with no hard edge at either end. The LED is never off during a
+     * pulse - blue breathes out while green breathes in, which is exactly
+     * the "not a blink" feel. */
+    float t = (float)elapsed_us / (float)duration_us;
+    float s = sinf(3.14159265f * t);
+    float inten = s * s;
+
+    int r = (int)(s_steady[0] + (s_pulse.color[0] - s_steady[0]) * inten + 0.5f);
+    int g = (int)(s_steady[1] + (s_pulse.color[1] - s_steady[1]) * inten + 0.5f);
+    int b = (int)(s_steady[2] + (s_pulse.color[2] - s_steady[2]) * inten + 0.5f);
+    show((uint8_t)r, (uint8_t)g, (uint8_t)b);
 }

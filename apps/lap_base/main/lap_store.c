@@ -163,3 +163,23 @@ uint8_t lap_store_get_car_count(void)
 {
     return s_store.car_count;
 }
+
+/* Live count: cars whose last crossing happened within window_ms of
+ * now_ms. A car that merely registered (the 0 ms first pass) counts while
+ * it is recent - it *is* on the track at that moment - and drops off once
+ * it stops coming around. Timestamps are uint32 ms since boot; if now
+ * appears older than last (the ~49 day wrap), treat the car as active. */
+uint8_t lap_store_count_active(uint32_t now_ms, uint32_t window_ms)
+{
+    uint8_t count = 0;
+    for (int i = 0; i < LAP_STORE_MAX_CARS; i++) {
+        const car_lap_store_t *c = &s_store.cars[i];
+        if (!c->active) continue;
+        if (now_ms >= c->last_lap_timestamp_ms &&
+            now_ms - c->last_lap_timestamp_ms > window_ms) {
+            continue;
+        }
+        count++;
+    }
+    return count;
+}

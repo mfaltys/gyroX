@@ -5,7 +5,8 @@
 Steering gyro + lap timer for RC cars
 
 [![Latest release](https://img.shields.io/github/v/release/mfaltys/gyroX?include_prereleases&label=release&color=38bdf8)](https://github.com/mfaltys/gyroX/releases)
-[![gyroX Web Config](https://img.shields.io/badge/gyroX_web_config-38bdf8)](https://mfaltys.github.io/gyroX/)
+[![gyroX config](https://img.shields.io/badge/⚙_gyroX_config-38bdf8)](https://mfaltys.github.io/gyroX/#gyro)
+[![Lap timer](https://img.shields.io/badge/🏁_lap_timer-38bdf8)](https://mfaltys.github.io/gyroX/#lap)
 [![Web flasher](https://img.shields.io/badge/⚡_web_flasher-38bdf8)](https://mfaltys.github.io/gyroX/flash.html)
 
 *ESP-IDF 6.0.1 · Seeed XIAO ESP32-C3 / S3*
@@ -36,9 +37,10 @@ There's also a lap timer in here now. Two more boards:
 | `lap_detector` | ESP32-S3 | sits at the start/finish line, watches for the car's BLE beacon to come around |
 | `lap_base` | ESP32-S3 | takes the passes over I2C, hands lap times to your phone over BLE |
 
-Both lap timer tools run in the browser, nothing to install:
+All of these run in the browser, nothing to install:
 
-- [Web lap timer](https://mfaltys.github.io/gyroX/) - open it on your phone for live lap times, and it'll call out laps over TTS if you turn that on
+- [Web lap timer](https://mfaltys.github.io/gyroX/#lap) - open it on your phone for live lap times, and it'll call out laps over TTS if you turn that on
+- [Web config](https://mfaltys.github.io/gyroX/#gyro) - tune the gyro over BLE from the same page
 - [Web flasher](https://mfaltys.github.io/gyroX/flash.html) - flashes any of the three boards over USB
 
 Firmware targets ESP-IDF 6.0.1 (5.x works too).

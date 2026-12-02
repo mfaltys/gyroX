@@ -14,23 +14,76 @@
 <body>
 <div class="shell" id="shell">
   <header class="bar">
+    <button id="btnHome" class="back-btn" title="All products" aria-label="Back to products">&#8249;</button>
     <div class="brand">gyro<span class="dot">X</span></div>
-    <div id="ver" class="pill">BLE</div>
     <label class="gyro-switch" title="Gyro correction on/off">
       <span class="gs-label">GYRO</span>
       <input type="checkbox" id="swGyro" checked disabled>
       <span class="gs-track"></span>
     </label>
     <button id="btnConn" class="btn-conn">Connect</button>
+    <button id="btnLapConn" class="btn-conn">Connect</button>
   </header>
 
-  <div id="status" class="msg">Not connected - tap Connect and pick gyroX.</div>
+  <div id="status" class="msg">Not connected - tap Connect and pick a device.</div>
 
+  <!-- Landing: gyroX first - the LapBase is a companion feature -->
+  <section id="view-landing">
+    <div class="splash-hero">
+      <div class="splash-icon">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5"/>
+          <circle cx="12" cy="12" r="2.4" fill="currentColor"/>
+          <path d="M3.6 10.6h16.8M12 14.4v6.1" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+      </div>
+      <div class="splash-tag">Steering gyro for your RC</div>
+      <button id="btnConnectAny" class="btn-full btn-save splash-cta">Connect</button>
+    </div>
+    <div class="dev-tray" id="devTray">
+      <div class="tray-label">Your devices</div>
+      <button class="product-card" id="cardGyro">
+        <span class="pc-icon">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.8"/>
+            <circle cx="12" cy="12" r="2.4" fill="currentColor"/>
+            <path d="M3.6 10.6h16.8M12 14.4v6.1" stroke="currentColor" stroke-width="1.8"/>
+          </svg>
+        </span>
+        <span class="pc-text">
+          <span class="pc-title">gyroX</span>
+          <span class="pc-sub">GPS telemetry · tuning · firmware updates</span>
+        </span>
+        <span class="pc-state" id="gyroCardState"></span>
+      </button>
+      <button class="product-card" id="cardLap">
+        <span class="pc-icon">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M6 21V3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M6 4h12l-2 3.5 2 3.5H6z" fill="currentColor" opacity="0.25"/>
+            <path d="M6 4h4v3.5H6zM10 7.5h4V11h-4z" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="pc-text">
+          <span class="pc-title">Lap Timer</span>
+          <span class="pc-sub">Race timing at the line · voice callouts</span>
+        </span>
+        <span class="pc-state" id="lapCardState"></span>
+      </button>
+    </div>
+    <div class="msg landing-hint">Needs Web Bluetooth - Chrome or Edge on Android. <a href="#" id="devLink">dev view</a></div>
+    <div id="devNav" class="dev-nav" style="display:none">
+      <a href="#gyro">gyroX pages</a>
+      <a href="#lap">lap timer</a>
+    </div>
+  </section>
+
+  <!-- gyroX product view -->
+  <div id="view-gyro">
   <nav class="tabs" role="tablist">
     <button class="tab active" data-tab="drive" role="tab" aria-selected="true">Drive</button>
     <button class="tab" data-tab="port" role="tab" aria-selected="false">Port</button>
     <button class="tab" data-tab="advanced" role="tab" aria-selected="false">Advanced</button>
-    <button class="tab" data-tab="laptimer" role="tab" aria-selected="false">Lap Timer</button>
   </nav>
 
   <div class="tabpanels">
@@ -235,11 +288,12 @@
       </div>
     </section>
 
-    <section class="tabpanel" id="tab-laptimer" role="tabpanel">
-      <div class="row">
-        <button id="btnLapConn" class="btn-conn">Connect to Base Station</button>
-      </div>
-      <div id="lapStatus" class="status-row"><span class="stat-pill">Not connected - tap Connect and pick LapBase.</span></div>
+    </div>
+  </div>
+
+  <!-- Lap timer product view -->
+  <section id="view-lap">
+    <div id="lapStatus" class="status-row"><span class="stat-pill">Not connected - tap Connect and pick a device.</span></div>
       <div class="lap-big" id="lapBig">
         <div class="awake-pill" id="awakePill">AWAKE</div>
         <div class="lap-big-time" id="lapBigTime">--</div>
@@ -280,8 +334,9 @@
           </div>
         </div>
       </div>
-    </section>
+  </section>
 
+  <!-- Shared log -->
   <div class="collapsible">
     <div class="sep" data-collapse="log">Log <span class="chev">▸</span></div>
     <div class="collapse-content" id="collapse-log">

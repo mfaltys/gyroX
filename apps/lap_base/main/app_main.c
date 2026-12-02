@@ -44,6 +44,10 @@ static void on_i2c_lap(const uint8_t *mac,
                        const char *name,
                        uint32_t lap_time_ms)
 {
+    /* Lap confirmed: one quick green flash on the status LED (~300 ms,
+     * crossfaded in and out of the steady blue - soft edges, still snappy). */
+    status_led_pulse(0, 255, 0, 300);
+
     uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
 
     /* Store the lap in the per-car rolling buffer */
@@ -113,6 +117,9 @@ static void base_task(void *arg)
         /* Update LED based on BLE connection state */
         gpio_set_level(GPIO_LED_CONNECTED, ble_lap_is_running() ? 1 : 0);
 
+        /* Advance the status-LED pulse (if one is running) */
+        status_led_service();
+
         vTaskDelay(pdMS_TO_TICKS(50));  /* 20 Hz main loop */
     }
 }
@@ -123,7 +130,7 @@ void app_main(void)
 
     nvs_safe_init();
 
-    /* Status LED: blue = device is on (more status colors later) */
+    /* Status LED: blue = device is on; laps pulse it green for ~300 ms */
     status_led_init();
     status_led_set(0, 0, 255);
 

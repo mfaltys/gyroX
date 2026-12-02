@@ -17,6 +17,7 @@
 #include <esp_log.h>
 #include <esp_err.h>
 #include <esp_app_desc.h>
+#include <esp_timer.h>
 #include <cJSON.h>
 #include <nimble/nimble_port.h>
 #include <host/ble_hs.h>
@@ -120,6 +121,11 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                          desc ? desc->version : "unknown");
             cJSON_AddNumberToObject(r, "ble_ver", 1);
             cJSON_AddNumberToObject(r, "car_count", store->car_count);
+            /* Live count: cars seen crossing within the active window. */
+            cJSON_AddNumberToObject(r, "active_count",
+                                    lap_store_count_active(
+                                        (uint32_t)(esp_timer_get_time() / 1000ULL),
+                                        LAP_STORE_ACTIVE_WINDOW_MS));
             uint32_t total = 0;
             for (int i = 0; i < store->car_count; i++) {
                 total += store->cars[i].total_laps;
