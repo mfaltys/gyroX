@@ -331,7 +331,14 @@ function speakLap(carName, lapNumber, lapTimeMs) {
     if (v) utterance.voice = v;
   }
   utterance.rate = 1.0;
-  window.speechSynthesis.speak(utterance);
+  /* Flush the queue before speaking: a new lap always supersedes the
+   * previous callout, and a stalled utterance anywhere in the queue
+   * delays every announcement after it - the #1 cause of laggy TTS.
+   * cancel()+immediate speak() can drop the new utterance on some
+   * engines, so speak from a short timeout instead. */
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  setTimeout(() => synth.speak(utterance), 60);
   return true;
 }
 
@@ -479,6 +486,18 @@ async function openLapConnection() {
     handleLapPayload(snapshot);
   } catch (e) {
     log('Lap snapshot read failed: ' + e.message, 'err');
+  }
+  /* Warm the TTS engine now so the first real callout isn't delayed by
+   * engine startup - and it doubles as audible link confirmation. Only
+   * when auto-announce is on, so quiet users keep a quiet page. */
+  if (el('mAutoSpeak').checked && 'speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance('Base station connected');
+    const voiceName = localStorage.getItem('gyrox_voice');
+    if (voiceName) {
+      const v = window.speechSynthesis.getVoices().find(v => v.name === voiceName);
+      if (v) u.voice = v;
+    }
+    window.speechSynthesis.speak(u);
   }
   return true;
 }
