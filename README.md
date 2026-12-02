@@ -1,12 +1,39 @@
-# gyroX - open-source RC car gyro
+<div align="center">
 
-A tiny steering gyro for RC cars built around a **Seeed XIAO ESP32C3** and an **MPU-6050**.
-It sits **between your ELRS PWM receiver and the steering servo**, reads the receiver PWM,
-adds gyro-based yaw correction, and drives the servo.
+# gyroX
+
+**Open-source RC car gyro & lap-timing system**
+
+[![Latest release](https://img.shields.io/github/v/release/mfaltys/gyroX?include_prereleases&label=release&color=38bdf8)](https://github.com/mfaltys/gyroX/releases)
+[![Web flasher](https://img.shields.io/badge/⚡_web_flasher-38bdf8)](https://mfaltys.github.io/gyroX/flash.html)
+[![Web lap timer](https://img.shields.io/badge/⏱_web_lap_timer-38bdf8)](https://mfaltys.github.io/gyroX/)
+
+*ESP-IDF 6.0.1 · Seeed XIAO ESP32-C3 / S3*
+
+</div>
+
+---
+
+## What is it?
+
+**gyroX** is a tiny steering gyro for RC cars built around a **Seeed XIAO ESP32C3** and an
+**MPU-6050**. It sits **between your ELRS PWM receiver and the steering servo**, reads the
+receiver PWM, adds gyro-based yaw correction, and drives the servo.
 
 Settings are configured over a self-hosted Wi-Fi AP + web UI. The AP is off by default:
-**hold the XIAO boot button for ~3 s after power-up** to bring it up, and it is gone
-again after a power cycle.
+**hold the XIAO boot button for ~3 s after power-up** to bring it up, and it is gone again
+after a power cycle.
+
+The same repo now also ships a **lap-timing system** for RC racing:
+
+| Target | Chip | What it does |
+|---|---|---|
+| `gyroX` | ESP32-C3 | Steering gyro — the original firmware |
+| `lap_detector` | ESP32-S3 | BLE transponder at the start/finish line — detects passes, reports laps over I2C |
+| `lap_base` | ESP32-S3 | Base station — collects laps over I2C, serves them to your phone over BLE GATT |
+
+**[Web lap timer](https://mfaltys.github.io/gyroX/)** — connect from your phone: live laps, big readout, voice callouts ·
+**[Web flasher](https://mfaltys.github.io/gyroX/flash.html)** — flash any board from the browser, no toolchain needed
 
 Firmware targets **ESP-IDF 6.0.1** (ESP-IDF 5.x works too).
 
@@ -19,8 +46,9 @@ git tag -a v1.0.2 -m "v1.0.2"
 git push origin main v1.0.2
 ```
 
-The tag push triggers CI (~10 min): it builds the firmware, attaches `app.bin` to a
-GitHub Release and uploads it to S3. Update from the phone via the web UI
+The tag push triggers CI (~20 min): it builds all three firmware targets (gyroX, lap
+detector, lap base), attaches the app `.bin`s to a GitHub Release and uploads them to S3.
+Update from the phone via the web UI
 (Firmware tab) or flash over USB. Published tags are immutable - never re-point one.
 
 ```
