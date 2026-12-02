@@ -193,6 +193,7 @@
       </div>
       <div id="lapStatus" class="msg">Not connected - tap Connect and pick LapBase.</div>
       <div class="lap-big" id="lapBig">
+        <div class="awake-pill" id="awakePill">AWAKE</div>
         <div class="lap-big-time" id="lapBigTime">--</div>
         <div class="lap-big-sub" id="lapBigSub">waiting for laps…</div>
       </div>
@@ -222,6 +223,10 @@
           <div class="row">
             <label>Voice</label>
             <select id="mVoice"><option value="">Default voice</option></select>
+          </div>
+          <div class="row">
+            <label>Keep screen awake</label>
+            <label class="switch sm"><input type="checkbox" id="mWake"><span class="sl"></span></label>
           </div>
         </div>
       </div>

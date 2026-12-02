@@ -1214,6 +1214,61 @@ el('mSpeakNum').addEventListener('change', (e) => {
   log('Callouts: lap number ' + (e.target.checked ? 'on' : 'off'));
 });
 
+/* -------- Screen Wake Lock (keep the screen on for callouts) --------
+ * Model: request ONCE and hold the sentinel - no polling. The browser
+ * releases the lock when the page is hidden (tab switch, power button)
+ * or Battery Saver kicks in, so the ONLY re-acquire point is the
+ * visibilitychange event. The AWAKE pill on the big readout shows the
+ * live lock state - silently lost locks are the #1 confusion here. */
+let wakeLockSentinel = null;
+
+function updateAwakeIndicator() {
+  const pill = el('awakePill');
+  if (pill) pill.classList.toggle('on', !!wakeLockSentinel);
+}
+
+async function requestWakeLock() {
+  if (wakeLockSentinel || !('wakeLock' in navigator)) return;
+  try {
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+      updateAwakeIndicator();
+      if (el('mWake').checked) log('Screen wake lock lost - re-acquiring when visible', 'err');
+    });
+    updateAwakeIndicator();
+    log('Screen wake lock held - screen stays awake', 'ok');
+  } catch (e) {
+    log('Wake lock request failed: ' + e.message, 'err');
+  }
+}
+
+async function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    try { await wakeLockSentinel.release(); } catch (_) {}
+    wakeLockSentinel = null;
+  }
+  updateAwakeIndicator();
+}
+
+el('mWake').checked = localStorage.getItem('gyrox_wake') === '1';
+el('mWake').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  localStorage.setItem('gyrox_wake', on ? '1' : '0');
+  if (on) await requestWakeLock();
+  else await releaseWakeLock();
+});
+document.addEventListener('visibilitychange', () => {
+  /* The one re-acquire point: coming back to the foreground after the
+   * browser auto-released the lock (tab hidden / power button). */
+  if (document.visibilityState === 'visible' && el('mWake').checked) requestWakeLock();
+});
+if (el('mWake').checked) requestWakeLock();   /* page is visible at load */
+if (!('wakeLock' in navigator)) {
+  el('mWake').disabled = true;
+  log('Screen wake lock not supported here - use the screen timeout setting instead', 'err');
+}
+
 /* TTS voice picker - the voice list loads async on Chrome, so refresh on
  * voiceschanged plus a couple of timed retries as a backstop. The saved
  * choice persists; a device that doesn't offer it falls back to default. */

@@ -188,9 +188,11 @@ input:checked + .sl:after { transform: translateX(20px); }
 .switch.sm input:checked + .sl:after { transform: translateX(16px); }
 
 /* Lap Timer: big at-a-glance latest-lap readout */
-.lap-big { margin: 12px 0 6px; padding: 16px 10px 12px; background: #101c2b; border: 1px solid var(--border); border-radius: 12px; text-align: center; }
+.lap-big { position: relative; margin: 12px 0 6px; padding: 16px 10px 12px; background: #101c2b; border: 1px solid var(--border); border-radius: 12px; text-align: center; }
 .lap-big-time { font-size: 54px; font-weight: 700; line-height: 1.05; color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: -1px; }
 .lap-big-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.awake-pill { position: absolute; top: 8px; right: 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 8px; border-radius: 10px; background: var(--accent); color: #002233; display: none; }
+.awake-pill.on { display: inline-block; }
 .lap-big.flash { animation: lapFlash 0.7s ease; }
 @keyframes lapFlash {
   0%   { background: #1d3a54; border-color: var(--accent); }
