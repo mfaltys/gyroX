@@ -29,6 +29,7 @@ static const char *TAG = "GPS";
 #define SPD_2KMH   20
 #define SPD_1KMH   10
 #define SPD_3KMH   30
+#define SPD_MIN_VALID 50   /* 5.0 km/h - below this, treat as GPS drift, not motion */
 #define T030_ARM   8
 #define T030_DONE  483
 
@@ -263,14 +264,16 @@ static void on_speed_sample(int32_t spd_x10, bool fix, int64_t now)
     }
     s_last_epoch_us = now;
 
-    s_dist_f += ((float)spd_x10 / 10.0f) / 3.6f * dt;
-    s_cfg.gps_dist = (int32_t)s_dist_f;
-    if (spd_x10 >= SPD_1KMH) {
-        s_moving_f += dt;
-        s_cfg.gps_moving = (int32_t)s_moving_f;
-    }
-    if (spd_x10 >= SPD_2KMH) {
-        s_last_move_us = now;
+    if (spd_x10 >= SPD_MIN_VALID) {
+        s_dist_f += ((float)spd_x10 / 10.0f) / 3.6f * dt;
+        s_cfg.gps_dist = (int32_t)s_dist_f;
+        if (spd_x10 >= SPD_1KMH) {
+            s_moving_f += dt;
+            s_cfg.gps_moving = (int32_t)s_moving_f;
+        }
+        if (spd_x10 >= SPD_2KMH) {
+            s_last_move_us = now;
+        }
     }
 
     if (spd_x10 > s_cfg.gps_max_spd) {

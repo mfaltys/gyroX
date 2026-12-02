@@ -137,18 +137,20 @@
       </div>
 
       <div id="portGps" style="display:none">
-        <div class="gps-speed"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
+        <div class="tel-label" style="text-align:center; padding-top:14px;">Max speed</div>
+        <div class="gps-speed" style="padding-top:4px;"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
         <div id="gpsStatus" class="msg" style="text-align:center;">Connect to read GPS state</div>
         <div class="tel-grid">
-          <div class="tel-item"><div class="tel-label">Top speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
+          <div class="tel-item"><div class="tel-label">Current speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
           <div class="tel-item"><div class="tel-label">Max G</div><div class="tel-val" id="gMaxG">0.0</div><div class="tel-unit">G</div></div>
           <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
           <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
           <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
           <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
         </div>
-        <div class="row act" style="margin-top:10px;">
-          <button id="btnPortRefresh" class="btn-full">Refresh</button>
+        <div class="row" style="margin-top:10px;">
+          <button id="btnGpsRefresh" class="btn-full" style="flex:1; width:auto; text-align:center;">Refresh</button>
+          <button id="btnGpsReset" class="btn-mini" style="padding:11px 16px;">Reset</button>
         </div>
       </div>
     </section>

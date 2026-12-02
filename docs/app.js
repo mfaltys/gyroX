@@ -144,7 +144,8 @@ function setConnectedUI(on) {
   el('btnDeadUp').disabled = !on;
   el('btnBrightDn').disabled = !on;
   el('btnBrightUp').disabled = !on;
-  el('btnPortRefresh').disabled = !on;
+  el('btnGpsRefresh').disabled = !on;
+  el('btnGpsReset').disabled = !on;
   el('mPortMode').disabled = !on;
   el('btnSavePin').disabled = !on;
   el('btnRollback').disabled = !on;
@@ -1270,10 +1271,10 @@ function applyPortState(s) {
   if (m === 2 && s.gps_speed_x10 !== undefined) {
     const u = Number(s.gps_units === undefined ? 1 : s.gps_units);
     const unit = u === 1 ? 'mph' : 'km/h';
-    el('gpsSpeed').textContent = fmtSpeed(s.gps_speed_x10, u).toFixed(1);
+    el('gpsSpeed').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
     el('gpsSpeedUnit').textContent = unit;
     el('gTopU').textContent = unit;
-    el('gTop').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
+    el('gTop').textContent = fmtSpeed(s.gps_speed_x10, u).toFixed(1);
     el('gMaxG').textContent = (s.gps_max_g_x100 / 100).toFixed(1);
     el('g030').textContent = s.gps_best030_x100 ? (s.gps_best030_x100 / 100).toFixed(2) : '--';
     const dm = s.gps_dist_m;
@@ -1304,12 +1305,22 @@ el('btnTrimDn').addEventListener('click', () => bumpSlider('mTrim', -1));
 el('btnTrimUp').addEventListener('click', () => bumpSlider('mTrim', 1));
 el('btnBrightDn').addEventListener('click', () => bumpSlider('mLedsBright', -1));
 el('btnBrightUp').addEventListener('click', () => bumpSlider('mLedsBright', 1));
-el('btnPortRefresh').addEventListener('click', async () => {
+el('btnGpsRefresh').addEventListener('click', async () => {
   try {
-    await refreshState();   /* one get_state snapshot refreshes Drive + Port */
-    log('Port state refreshed', 'ok');
+    await refreshState();
+    log('State refreshed', 'ok');
   } catch (e) {
     log('Refresh failed: ' + e.message, 'err');
+  }
+});
+el('btnGpsReset').addEventListener('click', async () => {
+  try {
+    const r = await sendCommand({ cmd: 'gps_reset' });
+    if (!r.ok) throw new Error(r.error || 'failed');
+    log('GPS session reset', 'ok');
+    await refreshState();
+  } catch (e) {
+    log('Reset failed: ' + e.message, 'err');
   }
 });
 el('mPortMode').addEventListener('change', async () => {

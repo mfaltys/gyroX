@@ -132,18 +132,20 @@
       </div>
 
       <div id="portGps" style="display:none">
-        <div class="gps-speed"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
+        <div class="tel-label" style="text-align:center; padding-top:14px;">Max speed</div>
+        <div class="gps-speed" style="padding-top:4px;"><span class="big" id="gpsSpeed">0.0</span><span class="vunit" id="gpsSpeedUnit">mph</span></div>
         <div id="gpsStatus" class="msg" style="text-align:center;">Starting GPS…</div>
         <div class="tel-grid">
-          <div class="tel-item"><div class="tel-label">Top speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
+          <div class="tel-item"><div class="tel-label">Current speed</div><div class="tel-val" id="gTop">0.0</div><div class="tel-unit" id="gTopU">mph</div></div>
           <div class="tel-item"><div class="tel-label">Max G</div><div class="tel-val" id="gMaxG">0.0</div><div class="tel-unit">G</div></div>
           <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
           <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
           <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
           <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
         </div>
-        <div class="row act" style="margin-top:10px;">
-          <button id="btnGpsReset" class="btn-full">Reset session</button>
+        <div class="row" style="margin-top:10px;">
+          <button id="btnGpsRefresh" class="btn-full" style="flex:1; width:auto; text-align:center;">Refresh</button>
+          <button id="btnGpsReset" class="btn-mini" style="padding:11px 16px;">Reset</button>
         </div>
         <div class="row">
           <label>Units</label>
@@ -375,6 +377,7 @@ el('btnSavePin').onclick = async () => {
   }
   loadCfg();
 };
+el('btnGpsRefresh').onclick = () => { loadState(); };
 el('btnGpsReset').onclick = async () => {
   try {
     const r = await post('/api/gps_reset', {});
@@ -408,12 +411,12 @@ function loadState(){
       const u = s.gps_units;
       const unit = u === 1 ? 'mph' : 'km/h';
       const spd = fmtSpeed(s.gps_speed_x10, u);
-      el('gpsSpeed').textContent = spd.toFixed(1);
+      el('gpsSpeed').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
       el('tSpeed').textContent = spd.toFixed(1);
       el('gpsSpeedUnit').textContent = unit;
       el('tSpeedU').textContent = unit;
       el('gTopU').textContent = unit;
-      el('gTop').textContent = fmtSpeed(s.gps_max_spd_x10, u).toFixed(1);
+      el('gTop').textContent = spd.toFixed(1);
       el('gMaxG').textContent = (s.gps_max_g_x100 / 100).toFixed(1);
       el('g030').textContent = s.gps_best030_x100 ? (s.gps_best030_x100 / 100).toFixed(2) : '--';
       const dm = s.gps_dist_m;

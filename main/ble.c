@@ -329,6 +329,13 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 return 0;
             }
 
+            if (strcmp(cmd_s, "gps_reset") == 0) {
+                cJSON_Delete(root);
+                gps_reset_session();
+                notify_json(conn_handle, chr_cfg_handle, "{\"ok\":true}");
+                return 0;
+            }
+
             if (strcmp(cmd_s, "set_gyro") == 0) {
                 cJSON *on_i = cJSON_GetObjectItem(root, "on");
                 bool on = cJSON_IsNumber(on_i) ? (on_i->valueint != 0) : cJSON_IsTrue(on_i);
