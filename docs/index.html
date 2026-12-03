@@ -365,6 +365,13 @@
         <div class="sep" data-collapse="lapset">Settings <span class="chev">▸</span></div>
         <div class="collapse-content" id="collapse-lapset">
           <div class="row">
+            <label title="Shown in the phone's Bluetooth picker and in the status pill. Takes effect after you disconnect (a connected device isn't advertising). Empty resets to LapBase.">Base name</label>
+            <span class="ver-line">
+              <input type="text" id="mBaseName" maxlength="20" placeholder="LapBase">
+              <button id="btnSaveBaseName" class="btn-mini">Save</button>
+            </span>
+          </div>
+          <div class="row">
             <label title="Higher = the detector triggers from farther away - catches wide passes, more phantom-lap risk from neighboring lanes. Lower = only close passes count. Level 4 is the field-tuned default.">Detection sensitivity</label>
             <input type="range" id="mLapSens" min="1" max="5" step="1" value="4" aria-label="Detection sensitivity">
             <span id="mLapSensVal" class="vnum">4</span>

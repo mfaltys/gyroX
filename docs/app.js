@@ -284,7 +284,7 @@ function renderLapStatus(info) {
    * "v" - don't prepend another one, and trim the hash suffix for a
    * compact pill ("lap_base v1.0.4-9"). */
   const ver = String(info.version || '?').replace(/^v/, '').replace(/-g[0-9a-fA-F]+.*$/, '');
-  let html = '<span class="stat-pill accent">' + (info.model || 'lap_base') +
+  let html = '<span class="stat-pill accent">' + (info.name || info.model || 'lap_base') +
     ' v' + ver + '</span>' +
     '<span class="stat-pill">' + carCount + ' active transponder' + (carCount !== 1 ? 's' : '') + '</span>';
   if (info.battery_mv) {
@@ -697,6 +697,10 @@ async function openLapConnection() {
       el('mLapSensVal').textContent = info.sensitivity;
       el('lapSensMsg').textContent = sensLabel(Number(info.sensitivity));
     }
+    /* Base name readback - the Settings field shows the device's name. */
+    if (info.name) {
+      el('mBaseName').value = info.name;
+    }
     log('Base station: ' + info.model + ' v' + info.version, 'ok');
   } catch (e) { /* status stays generic */ }
   /* Pull the latest-lap snapshot: laps recorded before this connection
@@ -845,6 +849,25 @@ el('mLapSens').addEventListener('change', async () => {
   } catch (e) {
     log('Sensitivity save failed: ' + e.message, 'err');
     el('lapSensMsg').textContent = 'Save failed: ' + e.message;
+  }
+});
+
+/* Base name: persisted on the base, shown in the BLE picker (after
+ * disconnect - a connected device isn't advertising) and in the status
+ * pill. Same rule as the car rename: empty resets to the default. */
+el('btnSaveBaseName').addEventListener('click', async () => {
+  if (!lapConnected || !lapChrCtrl) {
+    log('Connect to the base station first', 'err');
+    return;
+  }
+  const name = el('mBaseName').value.trim().slice(0, 20);
+  try {
+    await lapChrCtrl.writeValue(new TextEncoder().encode(JSON.stringify({ cmd: 'set_name', name })));
+    const shown = name || 'LapBase';
+    el('mBaseName').value = shown;
+    log('Base name saved as "' + shown + '" - the picker shows it after you disconnect', 'ok');
+  } catch (e) {
+    log('Name save failed: ' + e.message, 'err');
   }
 });
 

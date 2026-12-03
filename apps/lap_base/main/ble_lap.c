@@ -19,6 +19,7 @@
 #include <esp_app_desc.h>
 #include <esp_timer.h>
 #include <cJSON.h>
+#include <nvs.h>
 #include <nimble/nimble_port.h>
 #include <host/ble_hs.h>
 #include <host/ble_hs_adv.h>
@@ -32,6 +33,60 @@
 #include "i2c_slave.h"
 
 static const char *TAG = "BLE_LAP";
+
+/* ---- Base name ----
+ * Shown in the phone's BLE picker (scan response) and in the web status
+ * pill. Persisted in NVS ("lapcfg"/"name"); empty input resets to the
+ * default. Renames only happen while connected - and the base is not
+ * advertising while connected - so the new name simply goes out on the
+ * next advertising restart, which follows the disconnect. */
+#define LAP_NAME_MAX 20
+static char s_base_name[LAP_NAME_MAX + 1] = "LapBase";
+
+static void base_name_load(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("lapcfg", NVS_READONLY, &h) == ESP_OK) {
+        char buf[LAP_NAME_MAX + 1] = {0};
+        size_t len = sizeof(buf);
+        if (nvs_get_str(h, "name", buf, &len) == ESP_OK && buf[0] != '\0') {
+            strncpy(s_base_name, buf, LAP_NAME_MAX);
+            s_base_name[LAP_NAME_MAX] = '\0';
+        }
+        nvs_close(h);
+    }
+}
+
+static void base_name_set(const char *name)
+{
+    /* Sanitize: trim, printable ASCII only, cap 20 chars; empty -> default. */
+    char clean[LAP_NAME_MAX + 1];
+    size_t out = 0;
+    if (name) {
+        while (*name == ' ' || *name == '\t') name++;
+        for (; *name && out < LAP_NAME_MAX; name++) {
+            unsigned char ch = (unsigned char)*name;
+            if (ch >= 0x20 && ch < 0x7F) clean[out++] = (char)ch;
+        }
+    }
+    while (out > 0 && clean[out - 1] == ' ') out--;
+    clean[out] = '\0';
+    if (out == 0) strcpy(clean, "LapBase");
+    strcpy(s_base_name, clean);
+    ble_svc_gap_device_name_set(s_base_name);   /* live for the connected client */
+    nvs_handle_t h;
+    if (nvs_open("lapcfg", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_str(h, "name", s_base_name);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    ESP_LOGI(TAG, "Base name set to '%s'", s_base_name);
+}
+
+static const char *base_name_get(void)
+{
+    return s_base_name;
+}
 
 /* LAP service UUID: 00001001-0000-1000-8000-00805F9B34FB */
 static const ble_uuid128_t lap_svc_uuid =
@@ -119,6 +174,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             const lap_store_t *store = lap_store_get_all();
             cJSON *r = cJSON_CreateObject();
             cJSON_AddStringToObject(r, "model", "lap_base");
+            cJSON_AddStringToObject(r, "name", base_name_get());
             cJSON_AddStringToObject(r, "version",
                          desc ? desc->version : "unknown");
             cJSON_AddNumberToObject(r, "ble_ver", 1);
@@ -219,6 +275,17 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 /* No notify (same reasoning as clear_laps): the write
                  * response is the ack. The detector applies the level
                  * within a second via its settings poll. */
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "set_name") == 0) {
+                cJSON *r2 = cJSON_Parse((char *)buf);
+                cJSON *nm = r2 ? cJSON_GetObjectItem(r2, "name") : NULL;
+                base_name_set((nm && cJSON_IsString(nm) && nm->valuestring) ? nm->valuestring : "");
+                if (r2) cJSON_Delete(r2);
+                /* No notify - the write response is the ack (same as
+                 * clear_laps). The new name reaches the picker on the
+                 * next advertising restart, which follows disconnect. */
                 return 0;
             }
 
@@ -333,7 +400,7 @@ static void ble_lap_advertise(void)
     struct ble_hs_adv_fields adv_fields = {0};
     struct ble_hs_adv_fields rsp_fields = {0};
 
-    const char *name = "LapBase";
+    const char *name = base_name_get();
     size_t name_len = strlen(name);
     if (name_len > BLE_HS_ADV_MAX_FIELD_SZ) name_len = BLE_HS_ADV_MAX_FIELD_SZ;
 
@@ -355,7 +422,7 @@ static void ble_lap_advertise(void)
 
     ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, NULL, BLE_HS_FOREVER, &adv_params,
                       gap_event_cb, NULL);
-    ESP_LOGI(TAG, "Advertising as 'LapBase' (connectable)");
+    ESP_LOGI(TAG, "Advertising as '%s' (connectable)", name);
 }
 
 esp_err_t ble_lap_start(void)
@@ -370,7 +437,8 @@ esp_err_t ble_lap_start(void)
         return err;
     }
 
-    ble_svc_gap_device_name_set("LapBase");
+    base_name_load();
+    ble_svc_gap_device_name_set(s_base_name);
 
     int rc = ble_gatts_count_cfg(lap_svc_defs);
     if (rc != 0) {
