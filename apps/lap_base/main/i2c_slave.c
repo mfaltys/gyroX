@@ -49,13 +49,6 @@ static uint8_t s_reg[LAP_REG_LEN];
 static int s_sensitivity = LAP_SENS_DEFAULT;
 static volatile bool s_reg_refill = false;
 
-/* Debug counters - surfaced in the periodic loop log so a dead loop, a
- * missed request, or a failing fifo write are distinguishable at a glance. */
-static volatile uint32_t s_req_count = 0;
-static uint32_t s_rx_count = 0;
-static uint32_t s_refill_ok = 0;
-static uint32_t s_refill_bad = 0;
-
 static void settings_refill(void)
 {
     if (!s_slave_handle) return;
@@ -65,10 +58,11 @@ static void settings_refill(void)
     s_reg[3] = (uint8_t)(s_reg[0] ^ s_reg[1] ^ s_reg[2]);
     uint32_t written = 0;
     esp_err_t wret = i2c_slave_write(s_slave_handle, s_reg, LAP_REG_LEN, &written, 20);
-    if (wret == ESP_OK && written == LAP_REG_LEN) {
-        s_refill_ok++;
-    } else {
-        s_refill_bad++;
+    if (wret != ESP_OK || written != LAP_REG_LEN) {
+        /* Quiet by design: the detector re-polls every second, so a
+         * single miss is invisible. Log only actual failures. */
+        ESP_LOGW(TAG, "Settings register write failed: %s (%u/%u bytes)",
+                 esp_err_to_name(wret), (unsigned)written, (unsigned)LAP_REG_LEN);
     }
 }
 
@@ -82,7 +76,6 @@ static bool IRAM_ATTR s_i2c_slave_request_cb(i2c_slave_dev_handle_t handle,
     /* Address-match stretch: the transaction is waiting for us. Flag the
      * main loop to write the register bytes (which releases the stretch).
      * Setting a flag is ISR-safe; i2c_slave_write is not. */
-    s_req_count++;
     s_reg_refill = true;
     return false;
 }
@@ -207,18 +200,6 @@ esp_err_t i2c_slave_process(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Periodic debug telemetry: 100 process calls ~= 5 s. Proves the
-     * loop is alive and distinguishes "reads never reach the slave"
-     * (req stuck) from "fifo write failing" (refill_bad climbing). */
-    {
-        static uint32_t s_proc_count = 0;
-        if (++s_proc_count % 100 == 0) {
-            ESP_LOGI(TAG, "I2C loop: req=%u rx=%u refill_ok=%u refill_bad=%u level=%d",
-                     (unsigned)s_req_count, (unsigned)s_rx_count,
-                     (unsigned)s_refill_ok, (unsigned)s_refill_bad, s_sensitivity);
-        }
-    }
-
     /* Answer the detector's request flag: writing the register bytes is
      * what releases its address-match stretch. Only on the flag - a
      * blind refill here would push duplicate bytes into the TX fifo. */
@@ -231,7 +212,6 @@ esp_err_t i2c_slave_process(void)
     if (xQueueReceive(s_cmd_queue, &cmd, 0) != pdTRUE) {
         return ESP_ERR_NOT_FOUND;  /* No commands pending */
     }
-    s_rx_count++;
 
     ESP_LOGD(TAG, "Received I2C cmd 0x%02X, len %d", cmd.cmd, cmd.data_len);
 

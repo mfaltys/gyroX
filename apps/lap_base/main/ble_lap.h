@@ -33,6 +33,9 @@ void ble_lap_stop(void);
 /* True while advertising/accepting connections. */
 bool ble_lap_is_running(void);
 
+/* Periodic housekeeping (idle-listener watchdog). Call from the main loop. */
+void ble_lap_service(void);
+
 /* Notify connected phone(s) of a new lap event.
  * Returns ESP_OK if notification was sent (or no client connected - not an error). */
 esp_err_t ble_lap_notify_lap(const char *car_name,

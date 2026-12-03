@@ -113,7 +113,65 @@ static uint16_t s_chr_data_handle;
 static uint16_t s_chr_ctrl_handle;
 
 static bool s_ble_running = false;
-static uint16_t s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+
+/* Multi-listener support: up to LAP_MAX_CONNECTIONS phones may be
+ * connected at once (the NimBLE stack is built for 3). Every subscribed
+ * client receives every lap event - the "timing seat plus spectators"
+ * model. Each connection also carries a last-activity timestamp for the
+ * idle watchdog: a connection with no GATT traffic for 5 minutes (the
+ * classic page-died-mid-connect zombie) is terminated so its slot frees
+ * and advertising resumes. */
+#define LAP_MAX_CONNECTIONS  3
+#define LAP_IDLE_TIMEOUT_MS  (5UL * 60UL * 1000UL)
+
+typedef struct {
+    uint16_t handle;
+    bool     subscribed;    /* client enabled notifications on LAP_DATA */
+    uint32_t last_seen_ms;  /* last GATT activity, for the idle watchdog */
+    bool     active;
+} lap_conn_t;
+
+static lap_conn_t s_conns[LAP_MAX_CONNECTIONS];
+
+static lap_conn_t *conn_find(uint16_t handle)
+{
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        if (s_conns[i].active && s_conns[i].handle == handle) return &s_conns[i];
+    }
+    return NULL;
+}
+
+static int conn_active_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        if (s_conns[i].active) n++;
+    }
+    return n;
+}
+
+static void conn_add(uint16_t handle)
+{
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        if (!s_conns[i].active) {
+            s_conns[i].handle = handle;
+            s_conns[i].subscribed = false;
+            s_conns[i].last_seen_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            s_conns[i].active = true;
+            return;
+        }
+    }
+}
+
+static void conn_remove(uint16_t handle)
+{
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        if (s_conns[i].active && s_conns[i].handle == handle) {
+            s_conns[i].active = false;
+            s_conns[i].subscribed = false;
+        }
+    }
+}
 
 typedef struct {
     uint16_t conn;
@@ -166,6 +224,10 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 {
     uintptr_t chr_id = (uintptr_t)arg;
     int rc;
+
+    /* Any GATT access resets this client's idle-watchdog clock. */
+    lap_conn_t *c = conn_find(conn_handle);
+    if (c) c->last_seen_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
 
     switch (ctxt->op) {
     case BLE_GATT_ACCESS_OP_READ_CHR:
@@ -375,17 +437,39 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     (void)arg;
     switch (event->type) {
     case BLE_GAP_EVENT_CONNECT:
-        ESP_LOGI(TAG, "BLE client connected");
-        s_conn_handle = event->connect.conn_handle;
         if (event->connect.status != 0) {
-            s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+            ESP_LOGW(TAG, "BLE connection failed (status %d) - advertising", event->connect.status);
             ble_lap_advertise();
+            break;
+        }
+        conn_add(event->connect.conn_handle);
+        ESP_LOGI(TAG, "BLE client connected (%d/%d listeners)",
+                 conn_active_count(), LAP_MAX_CONNECTIONS);
+        /* NimBLE stops advertising when a connection is established -
+         * keep advertising while a listener slot remains, so spectators
+         * can still find the base. */
+        if (conn_active_count() < LAP_MAX_CONNECTIONS) {
+            ble_lap_advertise();
+        } else {
+            ESP_LOGI(TAG, "Listener slots full - advertising paused");
         }
         break;
     case BLE_GAP_EVENT_DISCONNECT:
-        ESP_LOGI(TAG, "BLE client disconnected");
-        s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
+        conn_remove(event->disconnect.conn.conn_handle);
+        ESP_LOGI(TAG, "BLE client disconnected (%d/%d listeners)",
+                 conn_active_count(), LAP_MAX_CONNECTIONS);
         ble_lap_advertise();
+        break;
+    case BLE_GAP_EVENT_SUBSCRIBE:
+        /* Track who enabled lap notifications - only subscribed clients
+         * receive lap events. Counts as activity for the idle watchdog. */
+        if (event->subscribe.attr_handle == s_chr_data_handle) {
+            lap_conn_t *c = conn_find(event->subscribe.conn_handle);
+            if (c) {
+                c->subscribed = (event->subscribe.cur_notify != 0);
+                c->last_seen_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            }
+        }
         break;
     default:
         break;
@@ -481,9 +565,30 @@ void ble_lap_stop(void)
 {
     if (!s_ble_running) return;
     ble_gap_adv_stop();
+    memset(s_conns, 0, sizeof(s_conns));
     s_ble_running = false;
-    s_conn_handle = BLE_HS_CONN_HANDLE_NONE;
     ESP_LOGI(TAG, "BLE stopped");
+}
+
+/* Idle watchdog: call periodically from the main loop. A connection
+ * with no GATT activity for 5 minutes is a zombie (usually a page that
+ * connected but failed mid-setup) - it holds a listener slot while
+ * serving nobody, so terminate it. The disconnect event cleans up and
+ * advertising resumes. */
+void ble_lap_service(void)
+{
+    if (!s_ble_running) return;
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    static uint32_t last_sweep = 0;
+    if (now_ms - last_sweep < 1000) return;   /* 1 Hz sweep is plenty */
+    last_sweep = now_ms;
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        lap_conn_t *c = &s_conns[i];
+        if (c->active && now_ms - c->last_seen_ms >= LAP_IDLE_TIMEOUT_MS) {
+            ESP_LOGW(TAG, "Listener idle >5 min - disconnecting to free the slot");
+            ble_gap_terminate(c->handle, BLE_ERR_REM_USER_CONN_TERM);
+        }
+    }
 }
 
 bool ble_lap_is_running(void)
@@ -509,11 +614,25 @@ esp_err_t ble_lap_notify_lap(const char *car_name,
     if (!json) return ESP_ERR_NO_MEM;
 
     esp_err_t ret = ESP_OK;
-    if (s_conn_handle != BLE_HS_CONN_HANDLE_NONE && s_chr_data_handle != 0) {
-        notify_json(s_conn_handle, s_chr_data_handle, json);
-        ESP_LOGI(TAG, "Notified lap: %s, %d ms", car_name ? car_name : "?", lap_time_ms);
+    if (s_chr_data_handle == 0) {
+        free(json);
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* Push to every subscribed listener - timing seat plus spectators. */
+    int listeners = 0;
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        lap_conn_t *c = &s_conns[i];
+        if (c->active && c->subscribed) {
+            notify_json(c->handle, s_chr_data_handle, json);
+            c->last_seen_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+            listeners++;
+        }
+    }
+    if (listeners) {
+        ESP_LOGI(TAG, "Notified lap to %d listener(s): %s, %d ms",
+                 listeners, car_name ? car_name : "?", lap_time_ms);
     } else {
-        ret = ESP_ERR_INVALID_STATE;
+        ret = ESP_ERR_INVALID_STATE;   /* no listeners - the lap is still stored */
     }
 
     free(json);

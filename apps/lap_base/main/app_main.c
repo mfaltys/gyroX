@@ -120,6 +120,9 @@ static void base_task(void *arg)
         /* Advance the status-LED pulse (if one is running) */
         status_led_service();
 
+        /* Idle-listener watchdog: free slots held by zombie connections */
+        ble_lap_service();
+
         vTaskDelay(pdMS_TO_TICKS(50));  /* 20 Hz main loop */
     }
 }
