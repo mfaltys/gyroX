@@ -338,8 +338,12 @@
             <label>Say lap number</label>
             <label class="switch sm"><input type="checkbox" id="mSpeakNum"><span class="sl"></span></label>
           </div>
+          <div class="row" id="spellNumsRow" style="display:none">
+            <label>English numbers</label>
+            <label class="switch sm"><input type="checkbox" id="mSpellNums"><span class="sl"></span></label>
+          </div>
           <div class="row voice-line">
-            <label>Voice</label>
+            <label id="voiceLabel" title="Voice for lap callouts. Click this label 5 times to reveal an extra option.">Voice</label>
             <select id="mVoice"><option value="">Default voice</option></select>
             <input type="range" id="mVoiceVol" min="0" max="100" step="5" value="100" aria-label="Voice volume">
             <span id="mVoiceVolVal" class="vnum">100%</span>

@@ -407,6 +407,60 @@ function updateBigLap(carName, lapNumber, ms, flash) {
  * every callout (laps, connect greeting, voice sample) tracks the slider. */
 function ttsVolume() { return el('mVoiceVol').value / 100; }
 
+/* ---------------- TTS number spelling ---------------- */
+/* Non-English TTS voices read DIGITS in their own language - a ja-JP
+ * voice says "lap 3" as "lap san". But they read spelled-out English
+ * words as English with their accent, which is exactly why they're
+ * picked. So when the chosen voice isn't English, spell every number
+ * as English words before speaking: "lap three", "eleven point five". */
+const NUM_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+  'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
+  'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+const TENS_WORDS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+function numToWords(n) {
+  n = Math.round(n);
+  if (n < 0) return 'minus ' + numToWords(-n);
+  if (n < 20) return NUM_WORDS[n];
+  if (n < 100) {
+    const t = Math.floor(n / 10), o = n % 10;
+    return TENS_WORDS[t] + (o ? '-' + NUM_WORDS[o] : '');
+  }
+  if (n < 1000) {
+    const h = Math.floor(n / 100), rest = n % 100;
+    return NUM_WORDS[h] + ' hundred' + (rest ? ' ' + numToWords(rest) : '');
+  }
+  return String(n);   /* lap numbers never reach here; digits beat garbage */
+}
+
+/* "11.5" -> "eleven point five"; decimal digits are spelled one by one so
+ * trailing zeros survive ("10.05" -> "ten point zero five"). Decimals are
+ * matched FIRST so their digits don't get eaten by the integer pass. */
+function spellNumbersForTts(text) {
+  return text
+    .replace(/(\d+)\.(\d+)/g, (_, int, dec) =>
+      numToWords(Number(int)) + ' point ' +
+      dec.split('').map(d => NUM_WORDS[Number(d)]).join(' '))
+    .replace(/\d+/g, n => numToWords(Number(n)));
+}
+
+/* The voice chosen in the picker (persisted). null = system default, or
+ * the saved name isn't offered on this device any more. */
+function chosenVoice() {
+  const voiceName = localStorage.getItem('gyrox_voice');
+  if (!voiceName) return null;
+  return window.speechSynthesis.getVoices().find(v => v.name === voiceName) || null;
+}
+
+/* English-numbers spelling is opt-in and deliberately unobtrusive: most
+ * users never pick a non-English voice, and of those who do, most want
+ * digits read in their own language. The toggle row hides behind a
+ * 5-click easter egg on the Voice label; the choice persists here. */
+function spellNumsEnabled() {
+  try { return localStorage.getItem('gyrox_spell_nums') === '1'; }
+  catch (_) { return false; }
+}
+
 /* Core TTS: announce one lap. Returns false if TTS is unavailable.
  * Works without a fresh user gesture as long as the page has had one
  * (the Connect click qualifies) - Chrome blocks only gestureless pages.
@@ -436,12 +490,15 @@ function speakLap(carName, lapNumber, lapTimeMs) {
   const text = parts.join(', ');
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-US';
-  /* Voice from the picker (persisted); falls back to the default if the
-   * saved name isn't offered on this device. */
-  const voiceName = localStorage.getItem('gyrox_voice');
-  if (voiceName) {
-    const v = window.speechSynthesis.getVoices().find(v => v.name === voiceName);
-    if (v) utterance.voice = v;
+  const v = chosenVoice();
+  if (v) utterance.voice = v;
+  /* A non-English voice reads digits in its own language - a ja-JP voice
+   * says "lap 3" as "lap san". With the opt-in English-numbers toggle
+   * (hidden; see the Voice label) spell the numbers out instead so it
+   * keeps speaking ENGLISH numbers, just with its accent. English voices
+   * read digits natively, so they stay untouched either way. */
+  if (v && spellNumsEnabled() && !(v.lang || '').toLowerCase().startsWith('en')) {
+    utterance.text = spellNumbersForTts(text);
   }
   utterance.rate = 1.0;
   utterance.volume = ttsVolume();
@@ -649,11 +706,8 @@ async function openLapConnection() {
    * when auto-announce is on, so quiet users keep a quiet page. */
   if (el('mAutoSpeak').checked && 'speechSynthesis' in window) {
     const u = new SpeechSynthesisUtterance('Base station connected');
-    const voiceName = localStorage.getItem('gyrox_voice');
-    if (voiceName) {
-      const v = window.speechSynthesis.getVoices().find(v => v.name === voiceName);
-      if (v) u.voice = v;
-    }
+    const v = chosenVoice();
+    if (v) u.voice = v;
     u.volume = ttsVolume();
     window.speechSynthesis.speak(u);
   }
@@ -1760,6 +1814,31 @@ if ('speechSynthesis' in window) {
   setTimeout(refreshVoiceList, 500);
   setTimeout(refreshVoiceList, 2000);
 }
+el('mVoice').title = 'Voice for lap callouts. Click this label 5 times to reveal an extra option.';
+/* Hidden toggle: five clicks on the Voice label reveal "English numbers" -
+ * non-English voices then spell digits as English words ("lap three")
+ * instead of reading them in their own language. The reveal itself is
+ * session-scoped; the on/off choice persists in localStorage. */
+let voiceLabelClicks = 0, voiceLabelTimer = null;
+el('voiceLabel').addEventListener('click', () => {
+  voiceLabelClicks++;
+  clearTimeout(voiceLabelTimer);
+  voiceLabelTimer = setTimeout(() => { voiceLabelClicks = 0; }, 3000);
+  if (voiceLabelClicks >= 5) {
+    voiceLabelClicks = 0;
+    const row = el('spellNumsRow');
+    const show = row.style.display === 'none';
+    row.style.display = show ? '' : 'none';
+    log('English-numbers option ' + (show ? 'revealed' : 'hidden again'));
+  }
+});
+el('mSpellNums').checked = spellNumsEnabled();
+el('mSpellNums').addEventListener('change', (e) => {
+  localStorage.setItem('gyrox_spell_nums', e.target.checked ? '1' : '0');
+  log('English numbers ' + (e.target.checked
+    ? 'ON - non-English voices spell digits as English words'
+    : 'OFF - digits are read in the voice\'s own language'));
+});
 el('mVoice').addEventListener('change', (e) => {
   localStorage.setItem('gyrox_voice', e.target.value);
   log('TTS voice set to: ' + (e.target.value || 'default'));
