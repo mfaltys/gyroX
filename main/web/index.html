@@ -191,6 +191,8 @@
         <span id="mApName" class="value">-</span>
       </div>
       <div class="msg">The AP and Bluetooth names apply after reboot.</div>
+
+      <div class="sep">Gyro</div>
       <div class="row">
         <label>Gyro filter (DLPF)</label>
         <select id="mDlpf">
@@ -217,6 +219,11 @@
         </span>
       </div>
       <div id="calMsg" class="msg"></div>
+
+      <div class="row">
+        <label title="When on, gyro assist is OFF at power-up - tap the button or use the app switch to arm it for that run. A power cycle always returns it to off.">Start with gyro off</label>
+        <label class="switch sm"><input type="checkbox" id="mBootOff"><span class="sl"></span></label>
+      </div>
 
       <div class="sep">Port (dev)</div>
       <div class="row">
@@ -271,6 +278,7 @@ function applyCfg(c){
   el('mGzoff').textContent = Number(c.gyro_z_offset || 0).toFixed(3);
   el('mDlpf').value = c.gyro_dlpf;
   el('mFs').value = c.gyro_fs;
+  el('mBootOff').checked = c.gyro_boot_off === 1;
   el('mProfile').value = (c.profile === undefined ? 0 : c.profile);
   el('rowResetHead').style.display = (c.gyro_mode === 1) ? '' : 'none';
   el('mLedsOn').checked = c.leds_on === 1;
@@ -312,6 +320,7 @@ function saveCfg(){
     servo_max_us: Number(el('mSmax').value),
     gyro_dlpf: Number(el('mDlpf').value),
     gyro_fs: Number(el('mFs').value),
+    gyro_boot_off: el('mBootOff').checked ? 1 : 0,
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
     ...(zonesLoaded ? { light_zones: zones.map(z => ({ role: z.role, count: z.count, color: z.color, bright: z.bright, brake_bright: z.brake_bright })) } : {}),
@@ -555,6 +564,7 @@ tabs.forEach(t => {
   });
 });
 el('mLedsOn').addEventListener('change', saveCfg);
+el('mBootOff').onchange = saveCfg;
 /* ---------- Zone sections (dynamic strip) ---------- */
 let zones = [];
 let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */

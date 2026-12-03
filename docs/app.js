@@ -214,7 +214,7 @@ function setConnectedUI(on) {
   el('btnRollback').disabled = !on;
   el('btnSaveName').disabled = !on;
   /* The gyro switch only appears once there is something to control. */
-  el('swGyro').checked = true;   /* device always arms at boot */
+  el('swGyro').checked = true;   /* real state arrives with the first get_state */
   el('swGyro').disabled = !on;
   el('swGyro').closest('.gyro-switch').style.display = on ? '' : 'none';
   updateOtaStatus();
@@ -844,6 +844,7 @@ function applyCfg(c) {
   el('mGzoff').textContent = Number(c.gyro_z_offset || 0).toFixed(3);
   el('mDlpf').value = c.gyro_dlpf;
   el('mFs').value = c.gyro_fs;
+  el('mBootOff').checked = c.gyro_boot_off === 1;
   el('mProfile').value = (c.profile === undefined ? 0 : c.profile);
   el('rowResetHead').style.display = (c.gyro_mode === 1) ? '' : 'none';
   el('mLedsOn').checked = c.leds_on === 1;
@@ -923,6 +924,7 @@ function collectCfg() {
     servo_max_us: Number(el('mSmax').value),
     gyro_dlpf: Number(el('mDlpf').value),
     gyro_fs: Number(el('mFs').value),
+    gyro_boot_off: el('mBootOff').checked ? 1 : 0,
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
     device_name: el('fDevName').value.trim(),
@@ -1069,6 +1071,9 @@ tabs.forEach(t => {
 
 /* LEDs apply live on change (same as AP page) */
 el('mLedsOn').addEventListener('change', () => { if (connected) saveCfg(); });
+/* Start-with-gyro-off applies live too - it is a boot-behaviour setting,
+ * so nothing changes on the running car until the next power cycle. */
+el('mBootOff').addEventListener('change', () => { if (connected) saveCfg(); });
 /* ---------- Zone sections (dynamic strip) ---------- */
 let zones = [];
 let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
@@ -1524,8 +1529,9 @@ async function otaUpload() {
   }
 }
 
-/* Header gyro switch: runtime-only, never persisted (the gyro always arms
- * at boot). The device plays the wheel tweak on off -> on. */
+/* Header gyro switch: runtime-only - the boot state is the "Start with
+ * gyro off" setting on the Advanced tab. The device plays the wheel tweak
+ * on off -> on. */
 async function toggleGyro(on) {
   if (!connected) { el('swGyro').checked = true; return; }
   try {

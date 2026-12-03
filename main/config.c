@@ -64,6 +64,8 @@ esp_err_t config_load(void)
     s_cfg.gyro_dlpf = v;
     if (nvs_get_i32(handle, CFG_GYRO_FS, &v) != ESP_OK) { v = DEF_GYRO_FS; dirty = true; }
     s_cfg.gyro_fs = v;
+    if (nvs_get_i32(handle, CFG_GYRO_BOOT_OFF, &v) != ESP_OK) { v = DEF_GYRO_BOOT_OFF; dirty = true; }
+    s_cfg.gyro_boot_off = v;
     if (nvs_get_i32(handle, CFG_PROFILE, &v) != ESP_OK) { v = DEF_PROFILE; dirty = true; }
     s_cfg.profile = v;
     if (nvs_get_i32(handle, CFG_LEDS_ON, &v) != ESP_OK) { v = DEF_LEDS_ON; dirty = true; }
@@ -191,6 +193,7 @@ esp_err_t config_load(void)
         nvs_set_i32(handle, CFG_HEADING_HOLD_P, s_cfg.hold_p);
         nvs_set_i32(handle, CFG_GYRO_DLPF, s_cfg.gyro_dlpf);
         nvs_set_i32(handle, CFG_GYRO_FS, s_cfg.gyro_fs);
+        nvs_set_i32(handle, CFG_GYRO_BOOT_OFF, s_cfg.gyro_boot_off);
         nvs_set_i32(handle, CFG_PROFILE, s_cfg.profile);
         nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
         nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
@@ -239,6 +242,7 @@ esp_err_t config_save(void)
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_HEADING_HOLD_P, s_cfg.hold_p);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GYRO_DLPF, s_cfg.gyro_dlpf);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GYRO_FS, s_cfg.gyro_fs);
+    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GYRO_BOOT_OFF, s_cfg.gyro_boot_off);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_PROFILE, s_cfg.profile);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_ON, s_cfg.leds_on);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LEDS_COLOR, (int32_t)s_cfg.leds_color);
@@ -286,6 +290,7 @@ void config_apply_defaults(void)
     s_cfg.hold_p = DEF_HEADING_HOLD_P;
     s_cfg.gyro_dlpf = DEF_GYRO_DLPF;
     s_cfg.gyro_fs = DEF_GYRO_FS;
+    s_cfg.gyro_boot_off = DEF_GYRO_BOOT_OFF;
     s_cfg.profile = DEF_PROFILE;
     s_cfg.leds_on = DEF_LEDS_ON;
     s_cfg.leds_color = DEF_LEDS_COLOR;
@@ -427,6 +432,12 @@ esp_err_t config_set_from_json(cJSON *root)
         if (val == 250 || val == 500 || val == 1000 || val == 2000) {
             if (s_cfg.gyro_fs != val) { s_cfg.gyro_fs = val; changed = true; }
         }
+    }
+    item = cJSON_GetObjectItem(root, CFG_GYRO_BOOT_OFF);
+    if (item && cJSON_IsNumber(item)) {
+        int32_t val = (int32_t)item->valueint;
+        if (val != 0 && val != 1) val = 0;
+        if (s_cfg.gyro_boot_off != val) { s_cfg.gyro_boot_off = val; changed = true; }
     }
     item = cJSON_GetObjectItem(root, CFG_LEDS_COLOR);
     if (item && cJSON_IsNumber(item)) {

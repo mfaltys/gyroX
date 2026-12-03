@@ -53,6 +53,7 @@
 #define GYRO_CAL_SAMPLES   1500     /* samples at boot while car sits still      */
 #define GYRO_CAL_MS        1500     /* time allowed for boot calibration         */
 #define DEF_GYRO_DLPF      21       /* DLPF bandwidth Hz: 5 / 10 / 21 / 44       */
+#define DEF_GYRO_BOOT_OFF  0        /* 0 = gyro arms at power-up, 1 = starts off */
 #define DEF_GYRO_FS        1000     /* full-scale deg/s: 250 / 500 / 1000 / 2000 */
 
 /* ----------------------- mDNS ----------------------- */
@@ -139,6 +140,7 @@ typedef struct {
 #define CFG_GYRO_Z_OFFSET    "gyro_z_off"    /* float (blob) deg/s                     */
 #define CFG_HEADING_HOLD_P   "hold_p"         /* int32  x10                             */
 #define CFG_GYRO_DLPF        "gyro_dlpf"      /* int32  Hz: 5/10/21/44                  */
+#define CFG_GYRO_BOOT_OFF    "gyro_boot_off"  /* int32  0/1: start with gyro off        */
 #define CFG_GYRO_FS          "gyro_fs"        /* int32  deg/s: 250/500/1000/2000        */
 #define CFG_PROFILE          "profile"        /* int32  0 gen 1 drift 2 bash 3 custom   */
 #define CFG_LEDS_ON          "leds_on"        /* int32  0/1                             */
@@ -193,6 +195,7 @@ typedef struct {
     float   gyro_z_offset;   /* deg/s */
     int32_t hold_p;          /* x10 */
     int32_t gyro_dlpf;       /* Hz: 5/10/21/44 */
+    int32_t gyro_boot_off;   /* 1 = gyro assist starts OFF at power-up */
     int32_t gyro_fs;         /* deg/s: 250/500/1000/2000 */
     int32_t profile;         /* 0 general, 1 drift, 2 bashing, 3 custom */
     int32_t leds_on;         /* 0/1 */

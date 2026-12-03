@@ -219,6 +219,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             cJSON_AddNumberToObject(r, "gyro_z_offset", (double)s_cfg.gyro_z_offset);
             cJSON_AddNumberToObject(r, "gyro_dlpf", s_cfg.gyro_dlpf);
             cJSON_AddNumberToObject(r, "gyro_fs", s_cfg.gyro_fs);
+            cJSON_AddNumberToObject(r, "gyro_boot_off", s_cfg.gyro_boot_off);
             cJSON_AddNumberToObject(r, "profile", s_cfg.profile);
             cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
             cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);
@@ -285,6 +286,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 cJSON_AddNumberToObject(r, "gyro_z_offset", (double)s_cfg.gyro_z_offset);
                 cJSON_AddNumberToObject(r, "gyro_dlpf", s_cfg.gyro_dlpf);
                 cJSON_AddNumberToObject(r, "gyro_fs", s_cfg.gyro_fs);
+                cJSON_AddNumberToObject(r, "gyro_boot_off", s_cfg.gyro_boot_off);
                 cJSON_AddNumberToObject(r, "profile", s_cfg.profile);
                 cJSON_AddNumberToObject(r, "leds_on", s_cfg.leds_on);
                 cJSON_AddNumberToObject(r, "leds_color", (double)s_cfg.leds_color);

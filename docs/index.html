@@ -225,6 +225,16 @@
     </section>
 
     <section class="tabpanel" id="tab-advanced" role="tabpanel">
+      <div class="sep">Device name</div>
+      <div class="row">
+        <label>Device name</label>
+        <span class="ver-line">
+          <input type="text" id="fDevName" maxlength="20" placeholder="unnamed">
+          <button id="btnSaveName" class="btn-mini" disabled>Save</button>
+        </span>
+      </div>
+
+      <div class="sep">Gyro</div>
       <div class="row">
         <label>Gyro filter (DLPF)</label>
         <select id="mDlpf">
@@ -252,13 +262,9 @@
       </div>
       <div id="calMsg" class="msg"></div>
 
-      <div class="sep">Device name</div>
       <div class="row">
-        <label>Device name</label>
-        <span class="ver-line">
-          <input type="text" id="fDevName" maxlength="20" placeholder="unnamed">
-          <button id="btnSaveName" class="btn-mini" disabled>Save</button>
-        </span>
+        <label title="When on, gyro assist is OFF at power-up - tap the button or use the header switch to arm it for that run. A power cycle always returns it to off.">Start with gyro off</label>
+        <label class="switch sm"><input type="checkbox" id="mBootOff"><span class="sl"></span></label>
       </div>
 
       <div class="sep">Port (dev)</div>

@@ -44,7 +44,10 @@ void mixing_init(void)
     s_state.output = 0;
     s_state.rx_valid = false;
     s_state.gyro_ready = false;
-    s_state.gyro_on = true;   /* the gyro always starts enabled */
+    /* Boot state: the gyro arms at power-up unless the user set "start
+     * with gyro off" - then it waits for a button tap or the app switch.
+     * config_load() runs before mixing_init() in app_main. */
+    s_state.gyro_on = !s_cfg.gyro_boot_off;
     s_target_heading = 0.0f;
     ESP_LOGI(TAG, "Mixer init: mode=%" PRId32 " gain=%" PRId32 " deadband=%" PRId32,
              s_cfg.gyro_mode, s_cfg.gyro_gain, s_cfg.steer_deadband);
