@@ -360,6 +360,22 @@
           </div>
         </div>
       </div>
+
+      <div class="collapsible">
+        <div class="sep" data-collapse="lapset">Settings <span class="chev">▸</span></div>
+        <div class="collapse-content" id="collapse-lapset">
+          <div class="row">
+            <label title="Higher = the detector triggers from farther away - catches wide passes, more phantom-lap risk from neighboring lanes. Lower = only close passes count. Level 4 is the field-tuned default.">Detection sensitivity</label>
+            <input type="range" id="mLapSens" min="1" max="5" step="1" value="4" aria-label="Detection sensitivity">
+            <span id="mLapSensVal" class="vnum">4</span>
+          </div>
+          <div class="sens-ends">
+            <span>◀ less sensitive · close passes only</span>
+            <span>wide passes · more sensitive ▶</span>
+          </div>
+          <div class="msg" id="lapSensMsg">Level 4 · field default · triggers at -72 dBm</div>
+        </div>
+      </div>
   </section>
 
   <!-- Shared log -->

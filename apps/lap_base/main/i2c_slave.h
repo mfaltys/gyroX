@@ -36,6 +36,12 @@ esp_err_t i2c_slave_process(void);
 /* True if I2C slave is initialized. */
 bool i2c_slave_is_ready(void);
 
+/* Lap detection sensitivity (1-5): persisted in NVS and served to the
+ * detector's periodic I2C register read. Set from the web UI over BLE;
+ * see apps/lap_detector lap_detection.h for the level table. */
+void i2c_slave_set_sensitivity(int level);
+int i2c_slave_get_sensitivity(void);
+
 /* Callback: invoked when a LAP_DETECTED command is received */
 typedef void (*i2c_slave_lap_cb_t)(const uint8_t *mac,
                                    const char *name,

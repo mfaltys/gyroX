@@ -40,6 +40,11 @@ static void nvs_safe_init(void)
 /* Heartbeat interval (ms) */
 #define HEARTBEAT_INTERVAL_MS 5000
 
+/* How often to read the base station's settings register (ms). The base
+ * is the source of truth for detection sensitivity - set from the web
+ * UI, persisted there, and served over I2C. */
+#define SETTINGS_POLL_MS 1000
+
 static SemaphoreHandle_t s_lap_semaphore = NULL;
 static uint8_t s_lap_mac[6];
 static char s_lap_name[21] = {0};
@@ -85,6 +90,7 @@ static void detector_task(void *arg)
 {
     (void)arg;
     uint32_t last_heartbeat = 0;
+    uint32_t last_settings_poll = 0;
 
     /* Set up LED */
     gpio_set_direction(GPIO_LED_DETECT, GPIO_MODE_OUTPUT);
@@ -140,6 +146,54 @@ static void detector_task(void *arg)
             ret = i2c_master_send_heartbeat();
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "Heartbeat send failed: %s", esp_err_to_name(ret));
+            }
+        }
+
+        /* Poll the base station's settings register (1 Hz). The first
+         * poll fires immediately (last_settings_poll starts at 0), so a
+         * level changed while the detector was off lands right away.
+         * Magic/version checks make an old base firmware a no-op. */
+        if (now_ms - last_settings_poll >= SETTINGS_POLL_MS) {
+            last_settings_poll = now_ms;
+            uint8_t reg[LAP_I2C_REG_LEN] = {0};
+            esp_err_t rret = i2c_master_read_settings(reg, sizeof(reg));
+            if (rret == ESP_OK) {
+                static bool s_logged_first = false;
+                if (!s_logged_first) {
+                    s_logged_first = true;
+                    ESP_LOGI(TAG, "Settings register read: %02X %02X %02X %02X",
+                             reg[0], reg[1], reg[2], reg[3]);
+                }
+                if (reg[0] == LAP_I2C_REG_MAGIC &&
+                    reg[1] == LAP_I2C_REG_VERSION &&
+                    reg[2] >= LAP_SENS_MIN && reg[2] <= LAP_SENS_MAX &&
+                    reg[3] == (uint8_t)(reg[0] ^ reg[1] ^ reg[2])) {
+                    lap_detection_set_sensitivity(reg[2]);   /* no-op if unchanged */
+                }
+                /* The slave's fifo byte alignment across transactions is
+                 * not guaranteed (the first read after boot arrived
+                 * rotated by one) - accept the frame at any rotation.
+                 * The magic+version adjacency only occurs in the true
+                 * alignment, so no false positives are possible. */
+                for (int o = 0; o < LAP_I2C_REG_LEN; o++) {
+                    uint8_t magic = reg[o];
+                    uint8_t ver = reg[(o + 1) % LAP_I2C_REG_LEN];
+                    uint8_t lvl = reg[(o + 2) % LAP_I2C_REG_LEN];
+                    uint8_t chk = reg[(o + 3) % LAP_I2C_REG_LEN];
+                    if (magic == LAP_I2C_REG_MAGIC && ver == LAP_I2C_REG_VERSION &&
+                        lvl >= LAP_SENS_MIN && lvl <= LAP_SENS_MAX &&
+                        chk == (uint8_t)(magic ^ ver ^ lvl)) {
+                        lap_detection_set_sensitivity(lvl);   /* no-op if unchanged */
+                        break;
+                    }
+                }
+            } else {
+                static uint32_t s_poll_fails = 0;
+                s_poll_fails++;
+                if (s_poll_fails % 5 == 0) {
+                    ESP_LOGW(TAG, "Settings poll failed x%u: %s",
+                             (unsigned)s_poll_fails, esp_err_to_name(rret));
+                }
             }
         }
 

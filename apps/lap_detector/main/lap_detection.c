@@ -9,6 +9,7 @@
 #include <string.h>
 #include <esp_log.h>
 #include <esp_timer.h>
+#include <nvs.h>
 
 static const char *TAG = "LAP_DETECT";
 
@@ -42,6 +43,18 @@ typedef struct {
 } car_track_t;
 
 static car_track_t s_cars[MAX_TRACKED_CARS];
+
+/* Runtime detection thresholds - moved from compile-time #defines so the
+ * sensitivity level can be adjusted at runtime (web UI -> base -> I2C ->
+ * here). Initialized to the field-tuned level-4 pair; NVS may override
+ * in lap_detection_init(). */
+static int8_t s_enter_rssi = LAP_RSSI_ENTER;
+static int8_t s_exit_rssi  = LAP_RSSI_EXIT;
+static int    s_sensitivity = LAP_SENS_DEFAULT;
+
+/* Sensitivity table: index 0 unused so level N indexes directly. Each
+ * step is 3 dB; EXIT stays 10 dB below ENTER at every level. */
+static const int8_t LAP_SENS_ENTER[LAP_SENS_MAX + 1] = { 0, -63, -66, -69, -72, -75 };
 
 static int find_car(const uint8_t *mac)
 {
@@ -129,7 +142,48 @@ void lap_detection_init(lap_event_cb_t cb, void *arg)
     s_event_cb = cb;
     s_event_cb_arg = arg;
     memset(s_cars, 0, sizeof(s_cars));
-    ESP_LOGI(TAG, "Lap detection initialized");
+    /* Restore the persisted sensitivity (written when the base relays a
+     * change). A missing key keeps the level-4 default. */
+    nvs_handle_t h;
+    if (nvs_open("lapdet", NVS_READONLY, &h) == ESP_OK) {
+        int32_t saved = 0;
+        if (nvs_get_i32(h, "sens", &saved) == ESP_OK &&
+            saved >= LAP_SENS_MIN && saved <= LAP_SENS_MAX) {
+            s_sensitivity = (int)saved;
+        }
+        nvs_close(h);
+    }
+    s_enter_rssi = LAP_SENS_ENTER[s_sensitivity];
+    s_exit_rssi = s_enter_rssi - 10;   /* hysteresis gap stays 10 dB */
+    ESP_LOGI(TAG, "Lap detection initialized (sensitivity %d: enter %d / exit %d dBm)",
+             s_sensitivity, s_enter_rssi, s_exit_rssi);
+}
+
+int lap_detection_set_sensitivity(int level)
+{
+    if (level < LAP_SENS_MIN) level = LAP_SENS_MIN;
+    if (level > LAP_SENS_MAX) level = LAP_SENS_MAX;
+    if (level == s_sensitivity) return s_sensitivity;
+    s_sensitivity = level;
+    s_enter_rssi = LAP_SENS_ENTER[level];
+    s_exit_rssi = s_enter_rssi - 10;   /* hysteresis gap stays 10 dB */
+    ESP_LOGI(TAG, "Sensitivity level %d: enter %d dBm, exit %d dBm",
+             s_sensitivity, s_enter_rssi, s_exit_rssi);
+    /* Persist so a detector power cycle keeps the chosen level even
+     * without the base attached; the base re-serves its own stored
+     * value on the next poll, so the two sides always converge. */
+    nvs_handle_t h;
+    if (nvs_open("lapdet", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_i32(h, "sens", level);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    return s_sensitivity;
+}
+
+int lap_detection_get_sensitivity(void)
+{
+    return s_sensitivity;
 }
 
 void lap_detection_update(const uint8_t *mac, int8_t rssi,
@@ -177,7 +231,7 @@ void lap_detection_update(const uint8_t *mac, int8_t rssi,
     /* State machine - hysteresis: ENTER starts timing, EXIT finishes */
     switch (c->state) {
     case CAR_STATE_IDLE:
-        if (frssi > LAP_RSSI_ENTER) {
+        if (frssi > s_enter_rssi) {
             c->state = CAR_STATE_APPROACHING;
             c->peak_rssi = frssi;
             c->peak_ms = now_ms;
@@ -192,7 +246,7 @@ void lap_detection_update(const uint8_t *mac, int8_t rssi,
             c->peak_rssi = frssi;
             c->peak_ms = now_ms;
         }
-        if (frssi < LAP_RSSI_EXIT) {
+        if (frssi < s_exit_rssi) {
             complete_lap(c, now_ms);
         }
         break;

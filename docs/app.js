@@ -690,6 +690,13 @@ async function openLapConnection() {
     const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
     el('lapStatus').innerHTML = '';
     renderLapStatus(info);
+    /* Sensitivity readback: the base reports the ACTIVE level in its
+     * INFO snapshot, so the slider reflects the device, not the page. */
+    if (info.sensitivity !== undefined) {
+      el('mLapSens').value = info.sensitivity;
+      el('mLapSensVal').textContent = info.sensitivity;
+      el('lapSensMsg').textContent = sensLabel(Number(info.sensitivity));
+    }
     log('Base station: ' + info.model + ' v' + info.version, 'ok');
   } catch (e) { /* status stays generic */ }
   /* Pull the latest-lap snapshot: laps recorded before this connection
@@ -811,6 +818,35 @@ async function clearLaps() {
   }
   setTimeout(() => { el('lapMsg').textContent = ''; }, 2500);
 }
+
+/* Lap detection sensitivity: 5 levels, 3 dB per step. Level 4 is the
+ * field-tuned default (-72 dBm trigger). The BASE owns the setting - it
+ * persists it in NVS and serves it to the detector over I2C; this slider
+ * just shows and sets it. Deliberately NOT announced by TTS. */
+const LAP_SENS_DBM = [0, -63, -66, -69, -72, -75];
+const LAP_SENS_NAME = [null, 'least sensitive', 'tight', 'balanced', 'field default', 'most sensitive'];
+function sensLabel(n) {
+  const dbm = LAP_SENS_DBM[n] || LAP_SENS_DBM[4];
+  return 'Level ' + n + ' · ' + (LAP_SENS_NAME[n] || '') + ' · triggers at ' + dbm + ' dBm';
+}
+el('mLapSens').addEventListener('input', () => {
+  el('mLapSensVal').textContent = el('mLapSens').value;
+  el('lapSensMsg').textContent = sensLabel(Number(el('mLapSens').value));
+});
+el('mLapSens').addEventListener('change', async () => {
+  if (!lapConnected || !lapChrCtrl) {
+    log('Connect to the base station to change sensitivity', 'err');
+    return;
+  }
+  const level = Number(el('mLapSens').value);
+  try {
+    await lapChrCtrl.writeValue(new TextEncoder().encode(JSON.stringify({ cmd: 'set_sensitivity', level })));
+    log('Detection sensitivity: ' + sensLabel(level), 'ok');
+  } catch (e) {
+    log('Sensitivity save failed: ' + e.message, 'err');
+    el('lapSensMsg').textContent = 'Save failed: ' + e.message;
+  }
+});
 
 function onDisconnected() {
   if (!connected) return;   // dropped during setup - the retry loop recovers

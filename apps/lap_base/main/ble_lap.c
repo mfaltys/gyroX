@@ -29,6 +29,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include "i2c_slave.h"
+
 static const char *TAG = "BLE_LAP";
 
 /* LAP service UUID: 00001001-0000-1000-8000-00805F9B34FB */
@@ -126,6 +128,10 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                                     lap_store_count_active(
                                         (uint32_t)(esp_timer_get_time() / 1000ULL),
                                         LAP_STORE_ACTIVE_WINDOW_MS));
+            /* Detection sensitivity - the web UI slider reads this back
+             * on connect so it always reflects the device. */
+            cJSON_AddNumberToObject(r, "sensitivity",
+                                    i2c_slave_get_sensitivity());
             uint32_t total = 0;
             for (int i = 0; i < store->car_count; i++) {
                 total += store->cars[i].total_laps;
@@ -195,6 +201,24 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 /* No response notification on purpose: the write response itself
                  * tells the client it worked, and skipping the notify removes a
                  * notification/write-response race that can wedge Android GATT. */
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "set_sensitivity") == 0) {
+                /* The command name was copied before the parse tree was
+                 * freed - re-parse the same buffer for the level. */
+                cJSON *r2 = cJSON_Parse((char *)buf);
+                cJSON *lvl = r2 ? cJSON_GetObjectItem(r2, "level") : NULL;
+                int level = (lvl && cJSON_IsNumber(lvl)) ? lvl->valueint : 0;
+                if (r2) cJSON_Delete(r2);
+                if (level < 1 || level > 5) {
+                    ESP_LOGW(TAG, "set_sensitivity: level %d out of range", level);
+                    return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+                }
+                i2c_slave_set_sensitivity(level);
+                /* No notify (same reasoning as clear_laps): the write
+                 * response is the ack. The detector applies the level
+                 * within a second via its settings poll. */
                 return 0;
             }
 

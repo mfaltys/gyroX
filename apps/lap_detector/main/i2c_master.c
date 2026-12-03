@@ -18,6 +18,14 @@ static i2c_master_bus_handle_t s_bus_handle = NULL;
 static i2c_master_dev_handle_t s_dev_handle = NULL;
 static bool s_ready = false;
 
+/* After a failed transaction the bus can stay wedged (a stretched slave
+ * holds the lines); the IDF docs call for i2c_master_bus_reset() before
+ * the next attempt. Called on any transmit/receive failure. */
+static void bus_recover(void)
+{
+    i2c_master_bus_reset(s_bus_handle);
+}
+
 esp_err_t i2c_master_init(void)
 {
     if (s_ready) {
@@ -43,6 +51,12 @@ esp_err_t i2c_master_init(void)
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = LAP_I2C_SLAVE_ADDR,
         .scl_speed_hz = 100000,
+        /* The S3 slave clock-stretches at the start of a READ until the
+         * base's main loop answers with the settings register (~<=50 ms).
+         * The driver default SCL wait is only 2 ms - far shorter - so
+         * every read force-released the stretch and NAK'd. 100 ms gives
+         * the answer 2x headroom. Writes never stretch and are unaffected. */
+        .scl_wait_us = 100000,
     };
 
     ret = i2c_master_bus_add_device(s_bus_handle, &dev_config, &s_dev_handle);
@@ -80,6 +94,7 @@ esp_err_t i2c_master_send_lap_detected(const uint8_t *mac,
                                         sizeof(msg), 100);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2C transmit LAP_DETECTED failed: %s", esp_err_to_name(ret));
+        bus_recover();
     }
     return ret;
 }
@@ -93,7 +108,8 @@ esp_err_t i2c_master_send_heartbeat(void)
     uint8_t cmd = LAP_I2C_CMD_HEARTBEAT;
     esp_err_t ret = i2c_master_transmit(s_dev_handle, &cmd, 1, 100);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "I2C transmit HEARTBEAT failed: %s", esp_err_to_name(ret));
+        ESP_LOGW(TAG, "I2C transmit HEARTBEAT failed: %s", esp_err_to_name(ret));
+        bus_recover();
     }
     return ret;
 }
@@ -108,6 +124,7 @@ esp_err_t i2c_master_send_clear(void)
     esp_err_t ret = i2c_master_transmit(s_dev_handle, &cmd, 1, 100);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "I2C transmit LAP_CLEAR failed: %s", esp_err_to_name(ret));
+        bus_recover();
     }
     return ret;
 }
@@ -115,4 +132,19 @@ esp_err_t i2c_master_send_clear(void)
 bool i2c_master_is_ready(void)
 {
     return s_ready;
+}
+
+esp_err_t i2c_master_read_settings(uint8_t *buf, int len)
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* No logging here: a miss is normal whenever the base is powered
+     * down, and the caller decides what matters. The generous timeout
+     * covers the slave clock-stretching while its register re-arms. */
+    esp_err_t ret = i2c_master_receive(s_dev_handle, buf, len, 200);
+    if (ret != ESP_OK) {
+        bus_recover();
+    }
+    return ret;
 }

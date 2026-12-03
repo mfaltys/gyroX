@@ -15,18 +15,24 @@ extern "C" {
  * When a car departs (RSSI falls below THRESHOLD_CLOSE), a lap is complete.
  */
 
-/* RSSI thresholds (dBm) - a hysteresis PAIR, not a single tripwire.
- * A pass STARTS when the filtered RSSI rises above LAP_RSSI_ENTER and
- * ENDS when it falls below LAP_RSSI_EXIT. The wide gap prevents the
- * boundary chatter you get when RSSI noise (+/-3-5 dB) sits on one hard
- * threshold (the car flapping IDLE->APPROACHING->complete every ~2 s).
+/* Detection sensitivity: 5 levels, settable from the base station's web
+ * UI (relayed over I2C - the base serves a settings register that the
+ * detector polls). Each step is 3 dB; EXIT always stays 10 dB below
+ * ENTER so the hysteresis gap that prevents boundary chatter is
+ * preserved at every level:
  *
- * Tuned for FIELD use (open track): passes at moderate distance from the
- * detector must still cross ENTER. In the workshop peaks hit -40s; on a
- * track the peak depends on how far the car passes from the antenna -
- * if detector logs show real passes with NO "approaching" line, lower
- * ENTER by a few dB. EXIT must stay well below ENTER (hysteresis gap)
- * and below the "car parked at the other end of the track" level. */
+ *   level 1   enter -63   exit -73   close passes only - ignores neighbors
+ *   level 2   enter -66   exit -76
+ *   level 3   enter -69   exit -79
+ *   level 4   enter -72   exit -82   the original field-tuned default
+ *   level 5   enter -75   exit -85   most sensitive - wide/far passes
+ */
+#define LAP_SENS_MIN      1
+#define LAP_SENS_MAX      5
+#define LAP_SENS_DEFAULT  4
+
+/* Level-4 thresholds - the field-tuned default pair the runtime levels
+ * are built around (init default + NVS fallback). */
 #define LAP_RSSI_ENTER   -72   /* car is arriving at the line */
 #define LAP_RSSI_EXIT    -82   /* car has cleared the line */
 
@@ -43,6 +49,14 @@ typedef void (*lap_event_cb_t)(const uint8_t *mac,
 
 /* Initialize the lap detection module. */
 void lap_detection_init(lap_event_cb_t cb, void *arg);
+
+/* Set the detection sensitivity level (clamped to 1..5). Applies on the
+ * next RSSI sample - no restart needed. Persists to NVS. Returns the
+ * applied level. */
+int lap_detection_set_sensitivity(int level);
+
+/* Current sensitivity level (1..5). */
+int lap_detection_get_sensitivity(void);
 
 /* Process a new RSSI reading for a car. Call from the BLE scan callback.
  * mac: 6-byte BLE MAC address
