@@ -20,6 +20,8 @@ extern "C" {
 #define LAP_I2C_CMD_LAP_DETECTED 0x01
 #define LAP_I2C_CMD_LAP_CLEAR    0x02
 #define LAP_I2C_CMD_HEARTBEAT    0x03
+#define LAP_I2C_CMD_OTA_START    0x04
+#define LAP_I2C_CMD_OTA_DONE     0x05
 #define LAP_I2C_CMD_ERROR        0xFF
 
 /* Car name buffer size */
@@ -41,6 +43,15 @@ bool i2c_slave_is_ready(void);
  * see apps/lap_detector lap_detection.h for the level table. */
 void i2c_slave_set_sensitivity(int level);
 int i2c_slave_get_sensitivity(void);
+
+/* Detector firmware relay (phone -> BLE -> det_stage -> I2C -> detector). */
+esp_err_t i2c_slave_det_stage_begin(uint32_t size);
+esp_err_t i2c_slave_det_stage_write(const uint8_t *data, uint16_t len);
+esp_err_t i2c_slave_det_stage_commit(void);
+const char *i2c_slave_get_det_version(void);
+uint8_t i2c_slave_get_det_ota_state(void);
+/* Detector I2C-pull outcome: 0 idle, 1 pulling, 2 applied, 3 failed. */
+uint8_t i2c_slave_get_det_upd_state(void);
 
 /* Callback: invoked when a LAP_DETECTED command is received */
 typedef void (*i2c_slave_lap_cb_t)(const uint8_t *mac,

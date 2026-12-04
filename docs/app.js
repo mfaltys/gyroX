@@ -18,7 +18,9 @@ const CHR_OTAD = '0000a104-0000-1000-8000-00805f9b34fb';
 const LAP_SVC_UUID = '00001001-0000-1000-8000-00805f9b34fb';
 const LAP_CHR_INFO = '00001002-0000-1000-8000-00805f9b34fb';  // READ device info
 const LAP_CHR_DATA = '00001003-0000-1000-8000-00805f9b34fb';  // NOTIFY lap events
-const LAP_CHR_CTRL = '00001004-0000-1000-8000-00805f9b34fb';  // WRITE control
+const LAP_CHR_CTRL = '00001004-0000-1000-8000-00805f9b34fb';
+const LAP_CHR_OTAC = '00001005-0000-1000-8000-00805f9b34fb';
+const LAP_CHR_OTAD = '00001006-0000-1000-8000-00805f9b34fb';  // WRITE control
 
 const MTU_CHUNK   = 480;  // OTA data bytes per WRITE (device MTU is 517)
 /* Measured over BLE, windowed write-without-response: 1,250,992 bytes in
@@ -46,6 +48,11 @@ let lapDevice = null, lapServer = null;
 let lapChrInfo = null, lapChrData = null, lapChrCtrl = null;
 let lapConnected = false;
 let lapNotifyResolve = null, lapNotifyBuf = '';
+let lapChrOtac = null, lapChrOtad = null;      /* OTA characteristics (new firmware) */
+let lapVersion = null, lapBleVer = 1;          /* from the INFO snapshot */
+let lapDetVersion = null;                      /* detector fw, via heartbeat */
+let lapReleases = [];                          /* GitHub releases (shared repo) */
+let lapOtaBusy = false, lapOtaAcked = 0, lapOtaSent = 0;
 let cars = {};  // car_mac -> {name, laps: []}
 let lapReconnectTimer = null;
 let lapManualDisconnect = false;
@@ -247,6 +254,7 @@ function handleLapPayload(value) {
   try {
     const obj = JSON.parse(lapNotifyBuf);
     lapNotifyBuf = '';
+    if (obj && typeof obj.ota === 'number') { lapOtaAcked = obj.ota; return; }
     if (obj && obj.event === 'lap') onLapReceived(obj);
     else if (obj && obj.event === 'laps') onLapSnapshot(obj);
   } catch (e) {
@@ -668,6 +676,14 @@ async function openLapConnection() {
       lapChrInfo = await svc.getCharacteristic(LAP_CHR_INFO);
       lapChrData = await svc.getCharacteristic(LAP_CHR_DATA);
       lapChrCtrl = await svc.getCharacteristic(LAP_CHR_CTRL);
+      /* OTA characteristics exist only on base firmware that has them -
+       * old bases connect fine but skip OTA (the UI reflects that). */
+      try {
+        lapChrOtac = await svc.getCharacteristic(LAP_CHR_OTAC);
+        lapChrOtad = await svc.getCharacteristic(LAP_CHR_OTAD);
+      } catch (e) {
+        lapChrOtac = null; lapChrOtad = null;
+      }
       lapChrData.addEventListener('characteristicvaluechanged', onLapChrDataValue);
       await lapChrData.startNotifications();
       lastErr = null;
@@ -701,6 +717,17 @@ async function openLapConnection() {
     if (info.name) {
       el('mBaseName').value = info.name;
     }
+    /* Detector firmware version, reported by the heartbeat. */
+    if (info.det_version) {
+      lapDetVersion = info.det_version;
+      el('lDetInstalled').textContent = info.det_version;
+    }
+    /* OTA: version readback + release list (the phone fetches GitHub -
+     * the base never touches the internet). */
+    lapVersion = info.version || null;
+    lapBleVer = info.ble_ver || 1;
+    el('lOtaInstalled').textContent = lapVersion || '-';
+    lapLoadOtaVersions();
     log('Base station: ' + info.model + ' v' + info.version, 'ok');
   } catch (e) { /* status stays generic */ }
   /* Pull the latest-lap snapshot: laps recorded before this connection
@@ -741,6 +768,8 @@ function onLapDisconnected() {
   log('Base station link lost', 'err');
   lapServer = null;
   lapChrInfo = null; lapChrData = null; lapChrCtrl = null;
+  lapChrOtac = null; lapChrOtad = null;
+  lapOtaBusy = false;
   if (lapPollTimer) { clearInterval(lapPollTimer); lapPollTimer = null; }
   setLapConnectedUI(false);
   if (lapDevice && !lapManualDisconnect) {
@@ -871,6 +900,453 @@ el('btnSaveBaseName').addEventListener('click', async () => {
   }
 });
 
+/* --------------- Base firmware OTA over BLE ------------------------ */
+/* Mirrors the car's flow: the phone fetches the release (the base never
+ * touches the internet), streams chunks over OTA_DATA with flow-control
+ * acks on LAP_DATA, and the base swaps slots and reboots on complete. */
+const LAP_OTA_ACK_TIMEOUT = 8000;
+
+function lapUpdateOtaStatus() {
+  const btn = el('btnLapOta');
+  const row = el('lOtaBtnRow');
+  const latest = lapReleases[0];
+  el('lOtaLatest').textContent = latest ? latest.tag : '-';
+
+  const baseFile = el('lBaseFile').files[0];
+  const detFile = el('lDetFile').files[0];
+  const sel = lapReleases[Number(el('lOtaVersion').value || 0)];
+  if (!lapConnected) {
+    el('lOtaState').textContent = 'Connect to check for updates.';
+    row.style.display = 'none';
+    btn.disabled = true;
+    return;
+  }
+  if (!lapChrOtac) {
+    el('lOtaState').textContent = 'Base firmware is too old for OTA - flash it once over USB.';
+    row.style.display = 'none';
+    btn.disabled = true;
+    return;
+  }
+
+  /* Local files bypass release and version gating entirely - the test
+   * path flashes exactly the attached bins, no release needed. */
+  if (baseFile || detFile) {
+    el('lOtaState').textContent =
+      (baseFile ? 'Base: local file armed' : 'Base: ' + (lapVersion || 'version unknown')) +
+      ' · ' +
+      (detFile ? 'Detector: local file armed' : 'Detector: ' + (lapDetVersion || 'version unknown'));
+    el('lOtaBox').classList.remove('ok', 'update');
+    el('lOtaBox').classList.add('update');
+    btn.textContent = baseFile && detFile ? 'Flash base + detector (local)'
+                    : baseFile ? 'Flash base (local file)'
+                    : 'Flash detector (local file)';
+    row.style.display = '';
+    btn.disabled = false;
+    return;
+  }
+  if (!latest || !sel) {
+    el('lOtaState').textContent = 'No releases published yet.';
+    row.style.display = 'none';
+    btn.disabled = true;
+    return;
+  }
+
+  /* Per-device state against the selected release. 'current' = the
+   * installed version matches; anything else (update / downgrade /
+   * unknown) makes that device part of the flash. */
+  const bs = baseFile ? 'local' : lapVersionState(lapVersion, sel.tag);
+  const ds = detFile ? 'local' : lapVersionState(lapDetVersion, sel.tag);
+  el('lOtaBox').classList.remove('ok', 'update');
+
+  const bTxt = bs === 'update' ? 'update available'
+             : bs === 'older' ? 'downgrade pending'
+             : bs === 'local' ? 'local file armed'
+             : bs === 'unknown' ? 'version unknown'
+             : (lapVersion === sel.tag ? 'up to date' : 'current (dev build)');
+  const dTxt = ds === 'update' ? 'update available'
+             : ds === 'older' ? 'downgrade pending'
+             : ds === 'local' ? 'local file armed'
+             : ds === 'unknown' ? 'version unknown'
+             : (lapDetVersion === sel.tag ? 'up to date' : 'current (dev build)');
+  el('lOtaState').textContent = 'Base: ' + bTxt + ' · Detector: ' + dTxt;
+
+  const actionable = bs !== 'current' || ds !== 'current';
+  if (actionable) {
+    el('lOtaBox').classList.add(bs === 'older' || ds === 'older' ? 'update' : 'update');
+    el('lOtaBox').classList.add('update');
+    btn.textContent = baseFile && detFile ? 'Flash base + detector (local)'
+                    : baseFile ? 'Flash base (local file)'
+                    : detFile ? 'Flash detector (local file)'
+                    : 'Update to ' + sel.tag;
+  } else {
+    el('lOtaBox').classList.add('ok');
+    btn.textContent = 'Up to date';
+  }
+  row.style.display = actionable ? '' : 'none';
+  btn.disabled = !actionable;
+}
+
+/* 'current' | 'update' | 'older' | 'unknown' for one device */
+function lapVersionState(installed, tag) {
+  const dev = parseSemver(installed);
+  const rel = parseSemver(tag);
+  if (!dev || !rel) return 'unknown';
+  const c = cmpSemver(rel, dev);
+  if (c > 0) return 'update';
+  if (c === 0) return 'current';
+  return 'older';
+}
+
+/* The base reboots after its own flash; the page's auto-reconnect loop
+ * (scheduleLapReconnect) brings the link back - wait for it here. */
+async function lapWaitReconnect(timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!lapConnected && Date.now() < deadline) await sleep(500);
+  return lapConnected;
+}
+
+/* The detector's heartbeat carries its version; poll INFO until it
+ * matches the target. The I2C pull takes ~30 s after the relay, plus
+ * the first heartbeat after its reboot. */
+async function lapWaitDetVersion(baseline, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
+      if (info.det_version) {
+        lapDetVersion = info.det_version;
+        el('lDetInstalled').textContent = info.det_version;
+        /* The pull outcome is the primary signal: the base reports
+         * what the detector did over I2C (2 = applied, 3 = failed).
+         * The version fallback uses an EXACT string compare on
+         * purpose: parseSemver treats a dev build as equal to its
+         * release, which would end the wait instantly. */
+        /* Live feedback during the long quiet phase: the wait polls
+         * INFO every 2 s, so it can tell the user exactly what the
+         * detector is doing (claiming the update vs pulling it). */
+        if (info.det_upd === 1) {
+        el('lOtaMsg').innerHTML = "<span class='spin'></span>Detector is pulling the update over I2C…";
+        } else {
+        el('lOtaMsg').innerHTML = "<span class='spin'></span>Waiting for the detector to claim the update…";
+        }
+        if (info.det_upd === 2) return true;
+        if (info.det_upd === 3) { log('Detector pull failed on the device after 3 attempts', 'err'); return false; }
+        if (baseline && info.det_version !== baseline) return true;
+      }
+    } catch (e) { /* transient GATT hiccup - keep polling */ }
+    await sleep(2000);
+  }
+  return false;
+}
+
+async function lapLoadOtaVersions() {
+  const sel = el('lOtaVersion');
+  try {
+    lapReleases = await fetchReleases(true);   /* fresh fetch at every connect */
+  } catch (e) {
+    /* GitHub unreachable or rate-limited: fall back to the cached list. */
+    try { lapReleases = (JSON.parse(localStorage.getItem('gyroX_releases') || 'null') || {}).list || []; }
+    catch (err) { lapReleases = []; }
+    if (lapReleases.length) {
+      log('GitHub unreachable - using cached release list', 'err');
+    } else {
+      sel.innerHTML = '<option>Release list unavailable</option>';
+      log('Release list failed: ' + e.message, 'err');
+      lapUpdateOtaStatus();
+      return;
+    }
+  }
+  if (!lapReleases.length) {
+    sel.innerHTML = '<option>No releases published yet</option>';
+    lapUpdateOtaStatus();
+    return;
+  }
+  sel.innerHTML = '';
+  lapReleases.forEach((r, i) => {
+    const o = document.createElement('option');
+    o.value = String(i);
+    o.textContent = r.tag + (i === 0 ? '  (latest)' : '') + (r.prerelease ? '  (pre-release)' : '');
+    sel.appendChild(o);
+  });
+  sel.value = '0';
+  lapUpdateOtaStatus();
+}
+
+async function lapDownloadFirmware(rel, fname) {
+  const url = `${FIRMWARE_BASE_URL}/${rel.tag}/${fname}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/* The .sha256 sidecar is best-effort: if the build pipeline has not
+ * published one for this release yet, proceed with a warning instead of
+ * blocking every update. */
+async function lapVerifySha256(bytes, rel, fname) {
+  const res = await fetch(`${FIRMWARE_BASE_URL}/${rel.tag}/${fname}.sha256`);
+  if (res.status === 404) {
+    log('No SHA-256 sidecar published - skipping verification', 'err');
+    return true;
+  }
+  if (!res.ok) throw new Error('SHA fetch HTTP ' + res.status);
+  const expected = (await res.text()).trim().split(/\s+/)[0].toLowerCase();
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const actual = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+  return actual === expected;
+}
+
+function readFileBytes(f) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(new Uint8Array(r.result));
+    r.onerror = () => rej(r.error);
+    r.readAsArrayBuffer(f);
+  });
+}
+
+/* Waits until the base reports >= target bytes actually written to flash.
+ * Polls instead of parking a resolver on the notification handler, so an
+ * ack can never be dropped between the handler and a waiter. */
+async function lapWaitUntilAcked(target) {
+  const deadline = Date.now() + LAP_OTA_ACK_TIMEOUT;
+  while (lapOtaAcked < target) {
+    if (Date.now() > deadline) {
+      throw new Error('Base stopped acking at ' + lapOtaAcked + '/' + target + ' bytes');
+    }
+    await sleep(20);
+  }
+}
+
+/* ---- OTA phases ---------------------------------------------------- */
+
+/* Stream an image into the device's inactive slot: send the begin
+ * command, push chunks with flow control, wait for the final ack.
+ * If a chunk write throws - an older base negotiates a 256-byte ATT
+ * MTU and the OS rejects a 480-byte write command outright - restart
+ * the phase once with 200-byte chunks, small enough for any MTU. */
+let lapChunk = MTU_CHUNK;
+async function lapStreamBytes(ctrl, beginCmd, bytes, from, span, label) {
+  for (let attempt = 1; ; attempt++) {
+    await ctrl({ cmd: beginCmd, size: bytes.length });
+    log(label + ' begin: ' + bytes.length + ' bytes', 'ok');
+    lapOtaAcked = 0;
+    try {
+      for (let off = 0; off < bytes.length; off += lapChunk) {
+        const end = Math.min(off + lapChunk, bytes.length);
+        if (end - lapOtaAcked > OTA_WINDOW_BYTES) {
+          await lapWaitUntilAcked(end - OTA_WINDOW_BYTES);
+        }
+        await lapChrOtad.writeValueWithoutResponse(bytes.slice(off, end));
+        el('lOtaBar').style.width = (from + Math.round((end / bytes.length) * span)) + '%';
+        el('lOtaMsg').textContent = label + ' ' + Math.round((end / bytes.length) * 100) + '%';
+      }
+      await lapWaitUntilAcked(bytes.length);
+      return;
+    } catch (e) {
+      if (attempt >= 2 || lapChunk <= 200) throw e;
+      lapChunk = 200;
+      log(label + ' write failed (' + e.message + ') - retrying with 200-byte chunks', 'err');
+    }
+  }
+}
+
+/* Flash the base's app slot, wait for its reboot, and confirm the
+ * reconnect (the page's auto-reconnect loop does the dialing). */
+async function flashBasePhase(rel, bytes, from, span) {
+  const ctrl = (o) => lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
+  el('lOtaMsg').textContent = 'Flashing the base…';
+  await lapStreamBytes(ctrl, 'begin', bytes, from, span, 'Flashing base');
+  try {
+    await ctrl({ cmd: 'complete' });
+  } catch (e) {
+    /* The device may reboot the instant it processes complete - the
+     * connection drop races the ack. The reconnect below is the real
+     * verdict; losing this ack is not an error. */
+    log('complete ack lost at the reboot - judging by the reconnect', 'err');
+  }
+  log('Base flashed - rebooting, waiting for reconnect…', 'ok');
+  el('lOtaMsg').innerHTML = "<span class='spin'></span>Base updated - waiting for the reconnect…";
+  /* the drop fires onLapDisconnected -> scheduleLapReconnect (3 s) */
+  const ok = await lapWaitReconnect(45000);
+  if (!ok) throw new Error('Base did not reconnect after its update');
+  log('Base reconnected on ' + lapVersion, 'ok');
+  if (rel && lapVersion !== rel.tag) {
+    log('Note: base reports ' + lapVersion + ' (expected ' + rel.tag + ')', 'err');
+  }
+}
+
+/* Relay the detector image into det_stage over BLE - the same chunk
+ * stream with flow-control acks the base's own OTA uses. det_begin
+ * arms the staging area, the phone streams the bytes, det_complete
+ * seals them (crc32 base-side) and raises the update flag; the
+ * detector then pulls the image over I2C on its own schedule. */
+async function relayDetectorPhase(rel, bytes, from, span) {
+  const ctrl = (o) => lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
+  el('lOtaMsg').textContent = 'Relaying the detector image…';
+  await lapStreamBytes(ctrl, 'det_begin', bytes, from, span, 'Relaying detector');
+  await ctrl({ cmd: 'complete' });   /* the base routes complete by session mode (base vs detector) */
+  log('Detector image staged - the detector pulls it over I2C', 'ok');
+}
+
+/* Combined one-button OTA. Local files (lBaseFile / lDetFile) bypass
+ * release and version gating entirely - the test path flashes exactly
+ * the attached bins. Otherwise the selected release is downloaded,
+ * SHA-verified, and flashed per device. Order: detector first (the
+ * base stays live through the relay and the I2C pull; the only reboot
+ * is the base's own flash at the very end). If the detector relay
+ * fails on an old base, the base is flashed first (which installs the
+ * relay) and the detector is retried on the fresh base. */
+async function lapOtaUpload() {
+  if (lapOtaBusy) return;
+  if (!lapConnected || !lapChrOtac || !lapChrOtad) return;
+  const rel = lapReleases[Number(el('lOtaVersion').value || 0)];
+  const baseFile = el('lBaseFile').files[0];
+  const detFile = el('lDetFile').files[0];
+
+  const bs = baseFile ? 'local' : (rel ? lapVersionState(lapVersion, rel.tag) : 'current');
+  const ds = detFile ? 'local' : (rel ? lapVersionState(lapDetVersion, rel.tag) : 'current');
+  const baseNeeds = bs !== 'current';
+  const detNeeds = ds !== 'current';
+  if (!baseNeeds && !detNeeds) {
+    el('lOtaMsg').textContent = 'Both the base and the detector are already on ' + (rel ? rel.tag : 'the attached versions');
+    return;
+  }
+
+  el('lOtaMsg').textContent = rel ? ('Preparing ' + rel.tag + '…') : 'Preparing local files…';
+  let baseBytes = null, detBytes = null;
+  try {
+    if (baseNeeds) baseBytes = baseFile ? await readFileBytes(baseFile) : await lapDownloadFirmware(rel, 'lap_base.bin');
+    if (detNeeds) detBytes = detFile ? await readFileBytes(detFile) : await lapDownloadFirmware(rel, 'lap_detector.bin');
+  } catch (e) {
+    el('lOtaMsg').textContent = 'Download failed: ' + e.message;
+    log('Download failed: ' + e.message, 'err');
+    return;
+  }
+  try {
+    if (baseBytes && !baseFile && !(await lapVerifySha256(baseBytes, rel, 'lap_base.bin'))) {
+      el('lOtaMsg').textContent = 'SHA-256 mismatch (base) - download corrupted, aborted.';
+      log('SHA-256 mismatch - aborted', 'err');
+      return;
+    }
+    if (detBytes && !detFile && !(await lapVerifySha256(detBytes, rel, 'lap_detector.bin'))) {
+      el('lOtaMsg').textContent = 'SHA-256 mismatch (detector) - download corrupted, aborted.';
+      log('SHA-256 mismatch - aborted', 'err');
+      return;
+    }
+    if (baseBytes || detBytes) log('SHA-256 verified', 'ok');
+  } catch (e) {
+    el('lOtaMsg').textContent = 'SHA-256 check failed: ' + e.message;
+    log('SHA check failed: ' + e.message, 'err');
+    return;
+  }
+
+
+  const totalBytes = (baseBytes ? baseBytes.length : 0) + (detBytes ? detBytes.length : 0);
+  const targets = [baseNeeds ? 'base' : null, detNeeds ? 'detector' : null].filter(Boolean).join(' + ');
+  if (!confirm('Flash ' + (rel ? rel.tag : 'the local files') + ' to the ' + targets + ' (' +
+               (totalBytes / 1048576).toFixed(2) + ' MB, ~' +
+               Math.max(1, Math.round(totalBytes / OTA_BYTES_PER_SEC / 60)) +
+               ' min over BLE + ~30 s detector pull)? Do not power off.')) return;
+
+  lapOtaBusy = true;
+  el('btnLapOta').disabled = true;
+  el('lOtaProgress').style.display = '';
+  el('lOtaBar').style.width = '0%';
+  el('lOtaMsg').textContent = 'Starting… keep this tab open!';
+
+  /* Reads the CURRENT characteristic at call time: after the base
+   * reboots mid-flow, the reconnect re-grabs fresh handles. */
+  const ctrl = (o) => lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
+
+  const detBefore = lapDetVersion;
+  let baseFlashed = false;
+
+  try {
+    if (detNeeds && detBytes) {
+      let staged = false;
+      let relayError = null;
+      try {
+        await relayDetectorPhase(rel, detBytes, 0, baseNeeds ? 60 : 90);
+      } catch (e) {
+        relayError = e;
+        log('Detector relay failed: ' + e.message, 'err');
+        /* Clear the base relay session - a stale in_progress would
+         * make the fallback base-begin fail with WRITE_NOT_PERMITTED. */
+        try { await ctrl({ cmd: 'abort' }); } catch (_) {}
+      }
+      if (!relayError) {
+        /* Wait for the detector own I2C pull to FINISH before any
+         * base OTA: the base reports the pull outcome in INFO
+         * (det_upd: 1 pulling, 2 applied, 3 failed). The base must
+         * never reboot while the pull is streaming. */
+        staged = await lapWaitDetVersion(detBefore, 150000);
+        if (staged) log('Detector updated to ' + (lapDetVersion || 'new firmware'), 'ok');
+        else log('Detector update not confirmed in time', 'err');
+      }
+      if (relayError && baseNeeds) {
+        /* Older base without relay support: flash it first (which
+         * installs the relay), then relay the detector on the fresh
+         * base - the pull restarts cleanly there. */
+        log('Retrying the detector after the base update…');
+        await flashBasePhase(rel, baseBytes, 0, 70);
+        await relayDetectorPhase(rel, detBytes, 70, 30);
+        const ok = await lapWaitDetVersion(detBefore, 150000);
+        if (!ok) log('Detector update not confirmed in time - check the serial', 'err');
+        baseFlashed = true;
+        staged = ok;
+      }
+      if (!staged && !baseNeeds) throw new Error('Detector update failed - see the log');
+    }
+    if (baseNeeds && !baseFlashed) {
+      if (!baseBytes) {
+        el('lOtaMsg').textContent = 'Base skipped: no image available (publish a release or attach a local file).';
+        lapUpdateOtaStatus();
+        return;
+      }
+      await flashBasePhase(rel, baseBytes, detNeeds ? 40 : 0, detNeeds ? 60 : 100);
+    }
+
+    el('lOtaMsg').textContent = 'Update complete.';
+    log('Update complete', 'ok');
+  } catch (e) {
+    el('lOtaMsg').textContent = 'OTA failed: ' + e.message;
+    log('OTA failed: ' + e.message, 'err');
+    try { await ctrl({ cmd: 'abort' }); } catch (_) {}
+  } finally {
+    lapOtaBusy = false;
+    lapUpdateOtaStatus();
+    el('lOtaProgress').style.display = 'none';
+  }
+}
+
+el('btnLapOta').addEventListener('click', lapOtaUpload);
+el('lOtaVersion').addEventListener('change', lapUpdateOtaStatus);
+el('lBaseFile').addEventListener('change', lapUpdateOtaStatus);
+el('lDetFile').addEventListener('change', lapUpdateOtaStatus);
+
+/* Easter egg: five taps on the Version label (within 3 s) toggle the
+ * local-file flash rows - a service and backup path, not a user flow.
+ * Hiding again disarms any attached files so the release flow resumes.
+ * Same pattern as the Voice label in the callout settings. */
+let lOtaTaps = 0, lOtaTapTimer = null;
+el('lOtaVerLabel').title = 'Firmware release to flash. Click this label 5 times to reveal local-file flashing.';
+el('lOtaVerLabel').addEventListener('click', () => {
+  lOtaTaps++;
+  clearTimeout(lOtaTapTimer);
+  lOtaTapTimer = setTimeout(() => { lOtaTaps = 0; }, 3000);
+  if (lOtaTaps < 5) return;
+  lOtaTaps = 0;
+  const wrap = el('lLocalWrap');
+  const show = wrap.hidden;
+  wrap.hidden = !show;
+  if (!show) {
+    el('lBaseFile').value = '';
+    el('lDetFile').value = '';
+  }
+  log('Local-file flashing ' + (show ? 'revealed' : 'hidden again'));
+  lapUpdateOtaStatus();
+});
+
 function onDisconnected() {
   if (!connected) return;   // dropped during setup - the retry loop recovers
   log('Device disconnected', 'err');
@@ -886,9 +1362,7 @@ function disconnect() {
   setConnectedUI(false);   // mark down first so the disconnect event is a no-op
   if (device && device.gatt.connected) device.gatt.disconnect();
   device = null; server = null;
-  log('Disconnected');
 }
-
 /* ------------------ Config load / save / actions ------------------ */
 function applyCfg(c) {
   el('mMode').value = c.gyro_mode;

@@ -319,3 +319,17 @@ body.view-lap #btnLapConn { display: inline-block; }
 body.dev .shell.off nav.tabs > .tab,
 body.dev .shell.off #tab-drive,
 body.dev .shell.off #tab-advanced { opacity: 1; pointer-events: auto; user-select: auto; }
+
+/* OTA wait spinner - shown beside the status text during long waits */
+.spin {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255,255,255,.22);
+  border-top-color: #4da3ff;
+  border-radius: 50%;
+  animation: gyroxspin .8s linear infinite;
+  vertical-align: -2px;
+  margin-right: 6px;
+}
+@keyframes gyroxspin { to { transform: rotate(360deg); } }

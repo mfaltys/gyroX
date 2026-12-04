@@ -381,6 +381,31 @@
             <span>wide passes · more sensitive ▶</span>
           </div>
           <div class="msg" id="lapSensMsg">Level 4 · field default · triggers at -72 dBm</div>
+
+          <div class="sep">Update firmware</div>
+          <div class="ota-box" id="lOtaBox">
+            <div class="row plain"><label>Current</label><span id="lOtaInstalled" class="value">-</span></div>
+            <div class="row plain"><label>Latest</label><span id="lOtaLatest" class="value">-</span></div>
+            <div class="row plain"><label>Detector</label><span id="lDetInstalled" class="value">-</span></div>
+            <div id="lOtaState" class="msg">Connect to check for updates.</div>
+          </div>
+          <div class="row" id="lOtaSelRow">
+            <label id="lOtaVerLabel">Version</label>
+            <select id="lOtaVersion"><option>Loading releases…</option></select>
+          </div>
+          <div id="lLocalWrap" hidden>
+          <div class="row">
+            <label title="Test path: flash a locally built image without publishing a release. Attaching a file arms that device's flash regardless of version.">Base image (local)</label>
+            <input type="file" id="lBaseFile" accept=".bin">
+          </div>
+          <div class="row">
+            <label>Detector image (local)</label>
+            <input type="file" id="lDetFile" accept=".bin">
+          </div>
+          </div>
+          <div class="row" id="lOtaBtnRow"><button id="btnLapOta" class="btn-full" disabled>Update & flash over BLE</button></div>
+          <div class="progress" id="lOtaProgress" style="display:none"><div class="fill" id="lOtaBar"></div></div>
+          <div id="lOtaMsg" class="msg"></div>
         </div>
       </div>
   </section>

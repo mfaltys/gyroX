@@ -19,6 +19,7 @@
 #include <esp_app_desc.h>
 #include <esp_timer.h>
 #include <cJSON.h>
+#include <esp_ota_ops.h>
 #include <nvs.h>
 #include <nimble/nimble_port.h>
 #include <host/ble_hs.h>
@@ -108,11 +109,47 @@ static const ble_uuid128_t lap_chr_ctrl_uuid =
     BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
                      0x00, 0x10, 0x00, 0x00, 0x04, 0x10, 0x00, 0x00);
 
+/* OTA Control characteristic: 00001005-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_chr_otac_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x05, 0x10, 0x00, 0x00);
+
+/* OTA Data characteristic: 00001006-0000-1000-8000-00805F9B34FB */
+static const ble_uuid128_t lap_chr_otad_uuid =
+    BLE_UUID128_INIT(0xFB, 0x34, 0x9B, 0x5F, 0x80, 0x00, 0x00, 0x80,
+                     0x00, 0x10, 0x00, 0x00, 0x06, 0x10, 0x00, 0x00);
+
 static uint16_t s_chr_info_handle;
 static uint16_t s_chr_data_handle;
 static uint16_t s_chr_ctrl_handle;
+static uint16_t s_chr_otac_handle;
+static uint16_t s_chr_otad_handle;
+
+/* OTA state - mirrors the gyroX car: the phone downloads the release,
+ * streams raw chunks over BLE, and esp_ota writes them into the
+ * inactive slot; complete -> set boot partition -> reboot. Progress
+ * acks ride the LAP_DATA characteristic as {"ota":N} notifications.
+ * The same binary pipe relays DETECTOR firmware into the det_stage
+ * partition - the target is selected by the control command. */
+static SemaphoreHandle_t s_ota_mutex;
+#define OTA_ACK_SPAN 4096
+typedef enum {
+    OTA_MODE_NONE = 0,
+    OTA_MODE_BASE,   /* chunks -> this device's inactive app slot */
+    OTA_MODE_DET,    /* chunks -> det_stage staging partition */
+} ota_mode_t;
+static struct {
+    bool in_progress;
+    ota_mode_t mode;
+    esp_ota_handle_t ota;
+    const esp_partition_t *part;
+    int32_t total_size;
+    int32_t written_size;
+    int32_t acked_size;
+} s_ota = {0};
 
 static bool s_ble_running = false;
+static void maybe_advertise(void);
 
 /* Multi-listener support: up to LAP_MAX_CONNECTIONS phones may be
  * connected at once (the NimBLE stack is built for 3). Every subscribed
@@ -239,7 +276,7 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             cJSON_AddStringToObject(r, "name", base_name_get());
             cJSON_AddStringToObject(r, "version",
                          desc ? desc->version : "unknown");
-            cJSON_AddNumberToObject(r, "ble_ver", 1);
+            cJSON_AddNumberToObject(r, "ble_ver", 2);
             cJSON_AddNumberToObject(r, "car_count", store->car_count);
             /* Live count: cars seen crossing within the active window. */
             cJSON_AddNumberToObject(r, "active_count",
@@ -250,6 +287,12 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
              * on connect so it always reflects the device. */
             cJSON_AddNumberToObject(r, "sensitivity",
                                     i2c_slave_get_sensitivity());
+            /* Detector's firmware version, reported via the heartbeat. */
+            cJSON_AddStringToObject(r, "det_version",
+                                    i2c_slave_get_det_version());
+            /* Detector I2C-pull outcome: 0 idle, 1 pulling, 2 applied, 3 failed. */
+            cJSON_AddNumberToObject(r, "det_upd",
+                                    i2c_slave_get_det_upd_state());
             uint32_t total = 0;
             for (int i = 0; i < store->car_count; i++) {
                 total += store->cars[i].total_laps;
@@ -359,6 +402,258 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                      cmd_s, (char *)buf);
             return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
         }
+
+        if (chr_id == 5) { /* OTA_CTRL - JSON control (mirrors the gyroX car) */
+            uint8_t jbuf[96];
+            uint16_t jlen = OS_MBUF_PKTLEN(ctxt->om);
+            if (jlen == 0 || jlen >= sizeof(jbuf)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            os_mbuf_copydata(ctxt->om, 0, jlen, jbuf);
+            jbuf[jlen] = '\0';
+
+            cJSON *root = cJSON_Parse((char *)jbuf);
+            if (!root || !cJSON_IsObject(root)) {
+                if (root) cJSON_Delete(root);
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+
+            cJSON *cmd = cJSON_GetObjectItem(root, "cmd");
+            const char *cmd_s = cmd && cJSON_IsString(cmd) ? cmd->valuestring : "";
+
+            if (strcmp(cmd_s, "begin") == 0) {
+                cJSON *sz = cJSON_GetObjectItem(root, "size");
+                int32_t size = sz && cJSON_IsNumber(sz) ? (int32_t)sz->valueint : 0;
+
+                if (s_ota.in_progress) {
+                    /* A stale session (an aborted client, a failed relay,
+                     * a mid-stream retry) must not block a fresh one -
+                     * cancel it and start clean. */
+                    if (s_ota_mutex == NULL) s_ota_mutex = xSemaphoreCreateMutex();
+                    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                    ESP_LOGW(TAG, "Stale OTA session (mode %d) - cancelling it", (int)s_ota.mode);
+                    if (s_ota.mode == OTA_MODE_BASE) esp_ota_abort(s_ota.ota);
+                    memset(&s_ota, 0, sizeof(s_ota));
+                    xSemaphoreGive(s_ota_mutex);
+                }
+
+                const esp_partition_t *update = esp_ota_get_next_update_partition(NULL);
+                if (!update || size <= 0 || (int32_t)update->size < size) {
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                esp_ota_handle_t ota = 0;
+                esp_err_t err = esp_ota_begin(update, OTA_WITH_SEQUENTIAL_WRITES, &ota);
+                if (err != ESP_OK) {
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                if (s_ota_mutex == NULL) {
+                    s_ota_mutex = xSemaphoreCreateMutex();
+                }
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                s_ota.in_progress = true;
+                s_ota.mode = OTA_MODE_BASE;
+                s_ota.ota = ota;
+                s_ota.part = update;
+                s_ota.total_size = size;
+                s_ota.written_size = 0;
+                s_ota.acked_size = 0;
+                xSemaphoreGive(s_ota_mutex);
+
+                ESP_LOGI(TAG, "OTA begin: %d bytes -> %s", (int)size, update->label);
+                cJSON_Delete(root);
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "det_begin") == 0) {
+                /* Relay target: the DETECTOR's firmware, staged in the
+                 * det_stage partition. The detector pulls it over I2C
+                 * on its own schedule once the update flag arms. */
+                cJSON *sz = cJSON_GetObjectItem(root, "size");
+                int32_t size = sz && cJSON_IsNumber(sz) ? (int32_t)sz->valueint : 0;
+
+                if (s_ota.in_progress) {
+                    /* A stale session must not block a fresh one. */
+                    if (s_ota_mutex == NULL) s_ota_mutex = xSemaphoreCreateMutex();
+                    xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                    ESP_LOGW(TAG, "Stale OTA session (mode %d) - cancelling it", (int)s_ota.mode);
+                    if (s_ota.mode == OTA_MODE_BASE) esp_ota_abort(s_ota.ota);
+                    memset(&s_ota, 0, sizeof(s_ota));
+                    xSemaphoreGive(s_ota_mutex);
+                }
+
+                esp_err_t err = i2c_slave_det_stage_begin((uint32_t)size);
+                if (err != ESP_OK) {
+                    ESP_LOGE(TAG, "det_stage begin failed: %s", esp_err_to_name(err));
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                if (s_ota_mutex == NULL) {
+                    s_ota_mutex = xSemaphoreCreateMutex();
+                }
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                s_ota.in_progress = true;
+                s_ota.mode = OTA_MODE_DET;
+                s_ota.ota = 0;
+                s_ota.part = NULL;
+                s_ota.total_size = size;
+                s_ota.written_size = 0;
+                s_ota.acked_size = 0;
+                xSemaphoreGive(s_ota_mutex);
+
+                ESP_LOGI(TAG, "Detector OTA relay begin: %d bytes -> det_stage", (int)size);
+                cJSON_Delete(root);
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "abort") == 0) {
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                if (s_ota.in_progress && s_ota.mode == OTA_MODE_BASE) {
+                    esp_ota_abort(s_ota.ota);
+                }
+                memset(&s_ota, 0, sizeof(s_ota));
+                xSemaphoreGive(s_ota_mutex);
+                ESP_LOGW(TAG, "OTA aborted by client");
+                maybe_advertise();
+                cJSON_Delete(root);
+                return 0;
+            }
+
+            if (strcmp(cmd_s, "complete") == 0) {
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                bool in_progress = s_ota.in_progress;
+                ota_mode_t mode = s_ota.mode;
+                esp_ota_handle_t ota = s_ota.ota;
+                const esp_partition_t *part = s_ota.part;
+                int32_t written = s_ota.written_size;
+                int32_t total = s_ota.total_size;
+                memset(&s_ota, 0, sizeof(s_ota));
+                xSemaphoreGive(s_ota_mutex);
+
+                ESP_LOGD(TAG, "complete: mode=%d in_progress=%d written=%d/%d",
+                         (int)mode, (int)in_progress, (int)written, (int)total);
+                if (!in_progress) {
+                    ESP_LOGW(TAG, "complete with no active session - rejecting");
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                if (mode == OTA_MODE_DET) {
+                    /* Seal the staged image: crc32 computed base-side,
+                     * update flag armed - the detector now pulls the
+                     * image over I2C on its own schedule and reboots
+                     * itself when done. No reboot here. */
+                    if (written != total) {
+                        ESP_LOGW(TAG, "det complete: short stream %d/%d - committing what arrived (the detector CRCs it)", (int)written, (int)total);
+                    }
+                    esp_err_t err = i2c_slave_det_stage_commit();
+                    if (err != ESP_OK) {
+                        ESP_LOGE(TAG, "Detector staging commit failed: %s", esp_err_to_name(err));
+                        cJSON_Delete(root);
+                        return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                    }
+                    notify_json(conn_handle, s_chr_data_handle,
+                                "{\"ok\":true,\"det\":true}");
+                    cJSON_Delete(root);
+                    maybe_advertise();
+                    return 0;
+                }
+
+                esp_err_t err = esp_ota_end(ota);
+                if (err != ESP_OK) {
+                    ESP_LOGE(TAG, "OTA end failed: %s", esp_err_to_name(err));
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                err = esp_ota_set_boot_partition(part);
+                if (err != ESP_OK) {
+                    ESP_LOGE(TAG, "OTA set boot partition failed: %s", esp_err_to_name(err));
+                    cJSON_Delete(root);
+                    return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+                }
+
+                ESP_LOGI(TAG, "OTA complete: %d bytes -> %s, rebooting", (int)written, part->label);
+                cJSON_Delete(root);
+
+                notify_json(conn_handle, s_chr_data_handle,
+                            "{\"ok\":true,\"reboot\":true}");
+                vTaskDelay(pdMS_TO_TICKS(200));   /* let the ack reach the client */
+                esp_restart();
+                return 0; /* unreachable */
+            }
+
+            ESP_LOGW(TAG, "Unknown OTA ctrl cmd: %s", cmd_s ? cmd_s : "?");
+            cJSON_Delete(root);
+            return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+        }
+
+        if (chr_id == 6) { /* OTA_DATA - raw binary, WRITE_NO_RSP */
+            static uint32_t s_dbg_chunks = 0;
+            uint8_t chunk[640];
+            uint16_t clen = OS_MBUF_PKTLEN(ctxt->om);
+            if (s_dbg_chunks < 3 || s_dbg_chunks % 128 == 0) {
+                ESP_LOGD(TAG, "OTA_DATA chunk %u: %u bytes", (unsigned)(s_dbg_chunks + 1), clen);
+            }
+            s_dbg_chunks++;
+            if (clen == 0 || clen >= sizeof(chunk)) {
+                ESP_LOGE(TAG, "OTA_DATA bad length: %u", clen);
+                return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+            }
+            os_mbuf_copydata(ctxt->om, 0, clen, chunk);
+
+            xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+            ota_mode_t mode = s_ota.mode;
+            bool ok = s_ota.in_progress;
+            esp_ota_handle_t ota = s_ota.ota;
+            int32_t written = s_ota.written_size;
+            xSemaphoreGive(s_ota_mutex);
+
+            if (!ok) {
+                ESP_LOGE(TAG, "OTA_DATA rejected: relay not in progress (mode %d)", (int)mode);
+                return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+            }
+
+            esp_err_t err;
+            if (mode == OTA_MODE_DET) {
+                err = i2c_slave_det_stage_write(chunk, clen);
+            } else {
+                err = esp_ota_write(ota, chunk, clen);
+            }
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "OTA write failed at %u/%u: %s", (unsigned)written, (unsigned)s_ota.total_size, esp_err_to_name(err));
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                if (mode == OTA_MODE_BASE) esp_ota_abort(ota);
+                memset(&s_ota, 0, sizeof(s_ota));
+                xSemaphoreGive(s_ota_mutex);
+                return BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+            }
+
+            xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+            s_ota.written_size = written + (int32_t)clen;
+            int32_t now_written = s_ota.written_size;
+            int32_t acked = s_ota.acked_size;
+            int32_t total = s_ota.total_size;
+            xSemaphoreGive(s_ota_mutex);
+
+            /* Flow-control ack: report flash progress every span, and
+             * always for the final chunk, so the client never gets more
+             * than its window ahead of reality. Acks ride LAP_DATA. */
+            if (now_written - acked >= OTA_ACK_SPAN || now_written >= total) {
+                char ack[32];
+                int n = snprintf(ack, sizeof(ack), "{\"ota\":%d}", (int)now_written);
+                if (n > 0 && n < (int)sizeof(ack)) {
+                    notify_json(conn_handle, s_chr_data_handle, ack);
+                }
+                xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
+                s_ota.acked_size = now_written;
+                xSemaphoreGive(s_ota_mutex);
+            }
+            return 0; /* no response for WRITE_NO_RSP */
+        }
+
         return BLE_ATT_ERR_ATTR_NOT_FOUND;
     }
 
@@ -380,6 +675,10 @@ static void gatt_register_cb(struct ble_gatt_register_ctxt *ctxt, void *arg)
         s_chr_data_handle = ctxt->chr.val_handle;
     } else if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_ctrl_uuid.u) == 0) {
         s_chr_ctrl_handle = ctxt->chr.val_handle;
+    } else if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_otac_uuid.u) == 0) {
+        s_chr_otac_handle = ctxt->chr.val_handle;
+    } else if (ble_uuid_cmp(ctxt->chr.chr_def->uuid, &lap_chr_otad_uuid.u) == 0) {
+        s_chr_otad_handle = ctxt->chr.val_handle;
     }
 }
 
@@ -402,6 +701,18 @@ static struct ble_gatt_chr_def lap_chars[] = {
         .access_cb = chr_access_cb,
         .arg = (void *)4, /* LAP_CONTROL */
         .flags = BLE_GATT_CHR_F_WRITE,
+    },
+    {
+        .uuid = &lap_chr_otac_uuid.u,
+        .access_cb = chr_access_cb,
+        .arg = (void *)5, /* OTA_CTRL */
+        .flags = BLE_GATT_CHR_F_WRITE,
+    },
+    {
+        .uuid = &lap_chr_otad_uuid.u,
+        .access_cb = chr_access_cb,
+        .arg = (void *)6, /* OTA_DATA */
+        .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_NO_RSP,
     },
     {
         0, /* terminator */
@@ -431,6 +742,18 @@ static void ble_host_task(void *param)
 /* Forward declaration - advertising restarts on connect/disconnect. */
 static void ble_lap_advertise(void);
 
+/* Re-advertise only when a listener slot is free and no OTA relay is
+ * running - advertising concurrently with an active GATT data path
+ * interferes with OTA chunk writes on the S3. */
+static void maybe_advertise(void) {
+    if (s_ota.in_progress) return;
+    if (conn_active_count() >= LAP_MAX_CONNECTIONS) {
+        ESP_LOGI(TAG, "Listener slots full - advertising paused");
+        return;
+    }
+    ble_lap_advertise();
+}
+
 /* GAP event callback */
 static int gap_event_cb(struct ble_gap_event *event, void *arg)
 {
@@ -439,7 +762,7 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_CONNECT:
         if (event->connect.status != 0) {
             ESP_LOGW(TAG, "BLE connection failed (status %d) - advertising", event->connect.status);
-            ble_lap_advertise();
+            maybe_advertise();
             break;
         }
         conn_add(event->connect.conn_handle);
@@ -448,17 +771,13 @@ static int gap_event_cb(struct ble_gap_event *event, void *arg)
         /* NimBLE stops advertising when a connection is established -
          * keep advertising while a listener slot remains, so spectators
          * can still find the base. */
-        if (conn_active_count() < LAP_MAX_CONNECTIONS) {
-            ble_lap_advertise();
-        } else {
-            ESP_LOGI(TAG, "Listener slots full - advertising paused");
-        }
+        maybe_advertise();
         break;
     case BLE_GAP_EVENT_DISCONNECT:
         conn_remove(event->disconnect.conn.conn_handle);
         ESP_LOGI(TAG, "BLE client disconnected (%d/%d listeners)",
                  conn_active_count(), LAP_MAX_CONNECTIONS);
-        ble_lap_advertise();
+        maybe_advertise();
         break;
     case BLE_GAP_EVENT_SUBSCRIBE:
         /* Track who enabled lap notifications - only subscribed clients
@@ -515,6 +834,7 @@ esp_err_t ble_lap_start(void)
         return ESP_OK;
     }
 
+    ESP_LOGI(TAG, "NimBLE ATT preferred MTU: %d", CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU);
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "nimble_port_init failed: %s", esp_err_to_name(err));

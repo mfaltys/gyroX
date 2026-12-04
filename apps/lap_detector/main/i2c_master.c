@@ -99,16 +99,55 @@ esp_err_t i2c_master_send_lap_detected(const uint8_t *mac,
     return ret;
 }
 
-esp_err_t i2c_master_send_heartbeat(void)
+esp_err_t i2c_master_send_heartbeat(const char *version, uint8_t ota_state)
 {
     if (!s_ready) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    uint8_t cmd = LAP_I2C_CMD_HEARTBEAT;
-    esp_err_t ret = i2c_master_transmit(s_dev_handle, &cmd, 1, 100);
+    /* v2 payload: [0x03][ver_len][version bytes][ota_state] */
+    uint8_t msg[3 + 20];
+    uint8_t vlen = 0;
+    if (version) {
+        vlen = (uint8_t)strlen(version);
+        if (vlen > 20) vlen = 20;
+    }
+    msg[0] = LAP_I2C_CMD_HEARTBEAT;
+    msg[1] = vlen;
+    if (vlen) memcpy(&msg[2], version, vlen);
+    msg[2 + vlen] = ota_state;
+
+    esp_err_t ret = i2c_master_transmit(s_dev_handle, msg, (size_t)(3 + vlen), 100);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "I2C transmit HEARTBEAT failed: %s", esp_err_to_name(ret));
+        bus_recover();
+    }
+    return ret;
+}
+
+esp_err_t i2c_master_ota_start(void)
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t cmd = LAP_I2C_CMD_OTA_START;
+    esp_err_t ret = i2c_master_transmit(s_dev_handle, &cmd, 1, 100);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "I2C transmit OTA_START failed: %s", esp_err_to_name(ret));
+        bus_recover();
+    }
+    return ret;
+}
+
+esp_err_t i2c_master_ota_done(uint8_t status)
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint8_t msg[2] = { LAP_I2C_CMD_OTA_DONE, status };
+    esp_err_t ret = i2c_master_transmit(s_dev_handle, msg, sizeof(msg), 100);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "I2C transmit OTA_DONE failed: %s", esp_err_to_name(ret));
         bus_recover();
     }
     return ret;
@@ -142,7 +181,7 @@ esp_err_t i2c_master_read_settings(uint8_t *buf, int len)
     /* No logging here: a miss is normal whenever the base is powered
      * down, and the caller decides what matters. The generous timeout
      * covers the slave clock-stretching while its register re-arms. */
-    esp_err_t ret = i2c_master_receive(s_dev_handle, buf, len, 200);
+    esp_err_t ret = i2c_master_receive(s_dev_handle, buf, len, 1000);
     if (ret != ESP_OK) {
         bus_recover();
     }

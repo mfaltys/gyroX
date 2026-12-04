@@ -12,6 +12,8 @@
 #include <esp_attr.h>
 #include <driver/i2c_slave.h>
 #include <nvs.h>
+#include <esp_partition.h>
+#include <esp_rom_crc.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
@@ -24,23 +26,29 @@ static bool s_ready = false;
 static i2c_slave_lap_cb_t s_lap_cb = NULL;
 static i2c_slave_clear_cb_t s_clear_cb = NULL;
 
-/* ---- Settings register (served to the detector's master read) ----
- * The detector polls this register once a second; it carries the lap
- * detection sensitivity set from the web UI over BLE. Format:
- * [0xA5][version][level][xor of 0..2] - the magic lets an old detector
- * firmware (which never reads) coexist, and lets a new detector talking
- * to an old base detect the missing register and keep its own value.
+/* ---- Settings register + detector-update channel ----
+ * Served to the detector's master read. Frame v2 (13 bytes):
+ *   [0]=0xA5 magic, [1]=0x02 format, [2]=sensitivity level,
+ *   [3]=detector-update flag, [4..7]=image size LE,
+ *   [8..11]=image crc32 LE, [12]=xor(bytes 0..11).
+ * The magic+format pair makes mismatched firmware fail gracefully: an
+ * old detector validates only fmt 0x01 frames and ignores v2, and a new
+ * detector talking to an old base keeps its own values.
+ *
+ * Detector-update flow: the phone relays lap_detector.bin into the
+ * det_stage partition over BLE; the register's upd flag tells the
+ * detector to pull the image chunk by chunk (stream mode below). While
+ * a pull runs, the detector stops polling the register, so the TX fifo
+ * serves pure image bytes - no interleaving ambiguity.
  *
  * Serving model (matches the IDF i2c_slave_network_sensor example): on
  * the S3 the slave CLOCK-STRETCHES at every transaction start (address
- * match) and the driver only releases the stretch after the app's
- * on_request callback has had its chance to respond. So on_request sets
- * a flag, and the main loop answers by writing the register bytes via
- * i2c_slave_write() - which is what actually clears the stretch. The
- * detector's read timeout (200 ms) covers the up-to-50 ms loop period. */
+ * match) and the driver releases the stretch after the app's on_request
+ * callback has answered via i2c_slave_write(). The detector's read
+ * timeout covers the up-to-50 ms loop period. */
 #define LAP_REG_MAGIC     0xA5
-#define LAP_REG_VERSION   0x01
-#define LAP_REG_LEN       4
+#define LAP_REG_VERSION   0x02
+#define LAP_REG_LEN       13
 #define LAP_SENS_MIN      1
 #define LAP_SENS_MAX      5
 #define LAP_SENS_DEFAULT  4
@@ -49,13 +57,44 @@ static uint8_t s_reg[LAP_REG_LEN];
 static int s_sensitivity = LAP_SENS_DEFAULT;
 static volatile bool s_reg_refill = false;
 
-static void settings_refill(void)
+/* Detector-update staging + streaming state */
+static const esp_partition_t *s_stage_part;
+static uint32_t s_stage_size;    /* staged image bytes (0 = nothing armed) */
+static uint32_t s_stage_crc;     /* crc32 over the staged image */
+static uint32_t s_stage_woffs;   /* write offset while the phone relays */
+static uint32_t s_stage_erased;  /* det_stage bytes erased so far */
+static uint32_t s_stage_erased;  /* det_stage bytes erased so far */
+static uint32_t s_stream_off;    /* read offset while the detector pulls */
+static bool s_streaming;         /* detector pull in progress */
+static uint32_t s_stream_ticks;   /* 20 Hz ticks while streaming - watchdog */
+static uint8_t s_stream_buf[512]; /* per-transaction stream serve buffer */
+static char s_det_version[24] = "unknown";
+static uint8_t s_det_ota_state = 0;
+static volatile uint8_t s_det_upd_state = 0;   /* I2C pull: 0 idle 1 pulling 2 applied 3 failed */
+
+static void reg_rebuild(void)
 {
-    if (!s_slave_handle) return;
     s_reg[0] = LAP_REG_MAGIC;
     s_reg[1] = LAP_REG_VERSION;
     s_reg[2] = (uint8_t)s_sensitivity;
-    s_reg[3] = (uint8_t)(s_reg[0] ^ s_reg[1] ^ s_reg[2]);
+    s_reg[3] = (s_stage_size > 0) ? 1 : 0;
+    s_reg[4] = (uint8_t)(s_stage_size & 0xFF);
+    s_reg[5] = (uint8_t)((s_stage_size >> 8) & 0xFF);
+    s_reg[6] = (uint8_t)((s_stage_size >> 16) & 0xFF);
+    s_reg[7] = (uint8_t)((s_stage_size >> 24) & 0xFF);
+    s_reg[8] = (uint8_t)(s_stage_crc & 0xFF);
+    s_reg[9] = (uint8_t)((s_stage_crc >> 8) & 0xFF);
+    s_reg[10] = (uint8_t)((s_stage_crc >> 16) & 0xFF);
+    s_reg[11] = (uint8_t)((s_stage_crc >> 24) & 0xFF);
+    uint8_t x = 0;
+    for (int i = 0; i < 12; i++) x ^= s_reg[i];
+    s_reg[12] = x;
+}
+
+static void settings_refill(void)
+{
+    if (!s_slave_handle) return;
+    reg_rebuild();
     uint32_t written = 0;
     esp_err_t wret = i2c_slave_write(s_slave_handle, s_reg, LAP_REG_LEN, &written, 20);
     if (wret != ESP_OK || written != LAP_REG_LEN) {
@@ -64,6 +103,85 @@ static void settings_refill(void)
         ESP_LOGW(TAG, "Settings register write failed: %s (%u/%u bytes)",
                  esp_err_to_name(wret), (unsigned)written, (unsigned)LAP_REG_LEN);
     }
+}
+
+/* ---- Detector firmware staging (written by the phone over BLE) ---- */
+#define DET_STAGE_SUBTYPE 0x40
+
+static const esp_partition_t *det_stage_find(void)
+{
+    return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, DET_STAGE_SUBTYPE, "det_stage");
+}
+
+/* det_begin: arm a fresh relay - erase the staging partition and reset
+ * the write pointer. The update flag stays DOWN until commit. */
+esp_err_t i2c_slave_det_stage_begin(uint32_t size)
+{
+    const esp_partition_t *p = det_stage_find();
+    if (!p || size == 0 || size > p->size) return ESP_ERR_INVALID_SIZE;
+    if (s_streaming) {
+        ESP_LOGW(TAG, "det_begin refused - the detector is still pulling");
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_det_upd_state = 0;
+    s_stage_part = p;
+    s_stage_size = 0;
+    s_stage_crc = 0;
+    s_stage_woffs = 0;
+    s_stream_off = 0;
+    s_streaming = false;
+    reg_rebuild();
+    s_stage_erased = 0;
+    ESP_LOGI(TAG, "Detector staging started: %u bytes", (unsigned)size);
+    return ESP_OK;
+}
+
+/* det_data: append one relayed chunk. */
+esp_err_t i2c_slave_det_stage_write(const uint8_t *data, uint16_t len)
+{
+    if (!s_stage_part) return ESP_ERR_INVALID_STATE;
+    if (s_stage_woffs + len > s_stage_part->size) return ESP_ERR_INVALID_SIZE;
+    uint32_t end_off = s_stage_woffs + (uint32_t)len;
+    if (end_off > s_stage_erased) {
+        uint32_t erase_to = (end_off + 4095u) & ~4095u;
+        if (erase_to > s_stage_part->size) erase_to = s_stage_part->size;
+        esp_err_t eerr = esp_partition_erase_range(s_stage_part, s_stage_erased, erase_to - s_stage_erased);
+        if (eerr != ESP_OK) return eerr;
+        s_stage_erased = erase_to;
+    }
+    esp_err_t err = esp_partition_write(s_stage_part, s_stage_woffs, data, len);
+    if (err != ESP_OK) return err;
+    s_stage_woffs += len;
+    return ESP_OK;
+}
+
+/* det_complete: compute crc32 over the staged image, arm the update
+ * flag, and the detector picks it up on its next 1 Hz poll. */
+esp_err_t i2c_slave_det_stage_commit(void)
+{
+    if (!s_stage_part || s_stage_woffs == 0) {
+        ESP_LOGE(TAG, "det commit invalid: part=%p woffs=%u",
+                 (void *)s_stage_part, (unsigned)s_stage_woffs);
+        return ESP_ERR_INVALID_STATE;
+    }
+    static uint8_t buf[1024];
+    uint32_t crc = 0;
+    for (uint32_t off = 0; off < s_stage_woffs; off += sizeof(buf)) {
+        uint32_t n = sizeof(buf);
+        if (off + n > s_stage_woffs) n = s_stage_woffs - off;
+        esp_err_t err = esp_partition_read(s_stage_part, off, buf, n);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "det commit read failed @%u: %s", (unsigned)off, esp_err_to_name(err));
+            return err;
+        }
+        crc = esp_rom_crc32_le(crc, buf, n);
+    }
+    s_stage_size = s_stage_woffs;
+    s_stage_crc = crc;
+    reg_rebuild();
+    ESP_LOGI(TAG, "Detector image staged: %u bytes, crc 0x%08X - update flag armed",
+             (unsigned)s_stage_size, (unsigned)s_stage_crc);
+    return ESP_OK;
 }
 
 static bool IRAM_ATTR s_i2c_slave_request_cb(i2c_slave_dev_handle_t handle,
@@ -143,7 +261,7 @@ esp_err_t i2c_slave_init(void)
         .clk_source = I2C_CLK_SRC_DEFAULT,
         .slave_addr = LAP_I2C_SLAVE_ADDR,
         .addr_bit_len = I2C_ADDR_BIT_LEN_7,
-        .send_buf_depth = 64,    /* driver requires a TX ringbuffer even if we never send */
+        .send_buf_depth = 4096,  /* detector-update streaming: holds ~4 KB of image */
         .receive_buf_depth = 64, /* RX buffer for the callback; 32-byte lap msg fits */
         .flags = {
             .enable_internal_pullup = 1,
@@ -200,12 +318,47 @@ esp_err_t i2c_slave_process(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    /* Answer the detector's request flag: writing the register bytes is
-     * what releases its address-match stretch. Only on the flag - a
-     * blind refill here would push duplicate bytes into the TX fifo. */
+    /* Streaming watchdog: if the detector never reports OTA_DONE (a
+     * hung pull or a dead bus), resume register serving after 5 min
+     * so a rebooted detector can see the flag and try again. */
+    if (s_streaming && ++s_stream_ticks > 6000) {
+        s_streaming = false;
+        s_stream_ticks = 0;
+        ESP_LOGW(TAG, "Streaming watchdog expired - register serves resumed");
+    }
+
+    /* Answer the detector request flag: writing bytes is what
+     * releases the address-match stretch. While a detector update pull
+     * is streaming, each read transaction is served EXACTLY: the next
+     * up-to-512 bytes of the staged image (the pull reads fixed
+     * 512-byte chunks, so the served length always matches the
+     * master request and no ringbuffer backlog ever shifts the
+     * stream or leaves a transaction unreleased). */
     if (s_reg_refill) {
         s_reg_refill = false;
-        settings_refill();
+        if (s_streaming && s_stage_part) {
+            uint32_t n = (s_stream_off < s_stage_size) ? (s_stage_size - s_stream_off) : 0;
+            if (n > 512) n = 512;
+            uint32_t written = 0;
+            if (n == 0) {
+                /* Stream fully served - release the stretch so the
+                 * master cannot hang (unreachable with exact-size
+                 * reads; pure safety net). */
+                static const uint8_t dummy = 0x00;
+                i2c_slave_write(s_slave_handle, &dummy, 1, &written, 20);
+            } else {
+                esp_err_t rerr = esp_partition_read(s_stage_part, s_stream_off, s_stream_buf, n);
+                if (rerr == ESP_OK) {
+                    i2c_slave_write(s_slave_handle, s_stream_buf, n, &written, 20);
+                    s_stream_off += written;
+                } else {
+                    ESP_LOGE(TAG, "Stage read failed @%u: %s",
+                             (unsigned)s_stream_off, esp_err_to_name(rerr));
+                }
+            }
+        } else {
+            settings_refill();
+        }
     }
 
     i2c_cmd_t cmd;
@@ -241,7 +394,40 @@ esp_err_t i2c_slave_process(void)
         break;
 
     case LAP_I2C_CMD_HEARTBEAT:
-        /* Detector is alive - nothing to do */
+        /* v2 heartbeat: [ver_len][version bytes][ota_state]. Older
+         * detectors send a bare 0x03 - their last known version stays. */
+        if (cmd.data_len >= 2) {
+            uint8_t vlen = cmd.data[0];
+            if (vlen > 20) vlen = 20;
+            if (vlen > (uint8_t)(cmd.data_len - 1)) vlen = cmd.data_len - 1;
+            memcpy(s_det_version, &cmd.data[1], vlen);
+            s_det_version[vlen] = '\0';
+            if (cmd.data_len >= (int)(2 + vlen)) {
+                s_det_ota_state = cmd.data[1 + vlen];
+            }
+        }
+        ESP_LOGD(TAG, "Detector heartbeat: ver=%s ota_state=%u", s_det_version, s_det_ota_state);
+        break;
+
+    case LAP_I2C_CMD_OTA_START:
+        /* Detector begins pulling the staged image - stream from 0. */
+        s_stream_ticks = 0;
+        s_stream_off = 0;
+        s_streaming = (s_stage_size > 0);
+        s_det_upd_state = 1;
+        s_reg_refill = false;   /* a racing register serve must not pollute the stream */
+        ESP_LOGI(TAG, "Detector pulling update: %u bytes", (unsigned)s_stage_size);
+        break;
+
+    case LAP_I2C_CMD_OTA_DONE:
+        /* Payload [status]: 1 = applied, 0 = failed. The flag clears
+         * either way - a retry is a fresh phone-initiated relay. */
+        s_stage_size = 0;
+        s_det_upd_state = (cmd.data_len && cmd.data[0]) ? 2 : 3;
+        s_streaming = false;
+        reg_rebuild();
+        ESP_LOGI(TAG, "Detector update finished (status %d)",
+                 cmd.data_len ? cmd.data[0] : -1);
         break;
 
     case LAP_I2C_CMD_ERROR:
@@ -287,6 +473,21 @@ void i2c_slave_set_sensitivity(int level)
 int i2c_slave_get_sensitivity(void)
 {
     return s_sensitivity;
+}
+
+const char *i2c_slave_get_det_version(void)
+{
+    return s_det_version;
+}
+
+uint8_t i2c_slave_get_det_upd_state(void)
+{
+    return s_det_upd_state;
+}
+
+uint8_t i2c_slave_get_det_ota_state(void)
+{
+    return s_det_ota_state;
 }
 
 void i2c_slave_set_lap_cb(i2c_slave_lap_cb_t cb)

@@ -19,6 +19,7 @@
 #include <esp_err.h>
 #include <esp_timer.h>
 #include <nvs_flash.h>
+#include <esp_ota_ops.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <driver/gpio.h>
@@ -106,6 +107,11 @@ static void base_task(void *arg)
     }
 
     ESP_LOGI(TAG, "Lap base station running");
+
+    /* Full init succeeded - this image is alive. New OTA images boot in
+     * the pending-verify state; confirm now so the bootloader doesn't
+     * roll back on the next power cycle (mirrors the gyroX car). */
+    esp_ota_mark_app_valid_cancel_rollback();
 
     while (1) {
         /* Process any pending I2C commands */
