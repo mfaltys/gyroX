@@ -220,8 +220,6 @@ input[type=text].num { flex: none; max-width: 90px; text-align: right; }
 .lap-big { position: relative; margin: 12px 0 6px; padding: 16px 10px 12px; background: #101c2b; border: 1px solid var(--border); border-radius: 12px; text-align: center; }
 .lap-big-time { font-size: 54px; font-weight: 700; line-height: 1.05; color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: -1px; }
 .lap-big-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
-.awake-pill { position: absolute; top: 8px; right: 10px; font-size: 10px; font-weight: 700; letter-spacing: 0.5px; padding: 2px 8px; border-radius: 10px; background: var(--accent); color: #002233; display: none; }
-.awake-pill.on { display: inline-block; }
 
 /* Lap Timer status pills (device info + battery gauge) */
 .status-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; min-height: 26px; }

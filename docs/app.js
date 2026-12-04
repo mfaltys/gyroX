@@ -562,6 +562,16 @@ async function connectAny() {
      * backoff, and midway a full disconnect plus a fresh GATT session,
      * which reliably clears a stuck discovery. The device name is
      * logged so a wrong picker pick would be visible in the record. */
+    /* An empty name means the phone paired off the base advertisement
+     * before the scan response arrived - the classic too-fast pair (it
+     * shows up right after a disconnect + quick re-pair). The GATT
+     * session tends to be born wedged in that state, so give the OS a
+     * moment to settle before probing; the mid-probe GATT refresh
+     * below catches whatever is left. */
+    if (!dev.name) {
+      log('Device advertisement incomplete - settling before the probe…');
+      await sleep(1500);
+    }
     log('Probing ' + (dev.name || 'unnamed device') + '…');
     const probeWaits = [300, 500, 800, 1200, 1800, 2500, 3500, 5000];
     for (let probe = 0; probe < probeWaits.length && !product; probe++) {
@@ -2299,14 +2309,8 @@ el('mSpeakNum').addEventListener('change', (e) => {
  * Model: request ONCE and hold the sentinel - no polling. The browser
  * releases the lock when the page is hidden (tab switch, power button)
  * or Battery Saver kicks in, so the ONLY re-acquire point is the
- * visibilitychange event. The AWAKE pill on the big readout shows the
- * live lock state - silently lost locks are the #1 confusion here. */
+ * visibilitychange event. State shows in the log, not on the readout. */
 let wakeLockSentinel = null;
-
-function updateAwakeIndicator() {
-  const pill = el('awakePill');
-  if (pill) pill.classList.toggle('on', !!wakeLockSentinel);
-}
 
 async function requestWakeLock() {
   if (wakeLockSentinel || !('wakeLock' in navigator)) return;
@@ -2314,10 +2318,8 @@ async function requestWakeLock() {
     wakeLockSentinel = await navigator.wakeLock.request('screen');
     wakeLockSentinel.addEventListener('release', () => {
       wakeLockSentinel = null;
-      updateAwakeIndicator();
       if (el('mWake').checked) log('Screen wake lock lost - re-acquiring when visible', 'err');
     });
-    updateAwakeIndicator();
     log('Screen wake lock held - screen stays awake', 'ok');
   } catch (e) {
     log('Wake lock request failed: ' + e.message, 'err');
@@ -2329,7 +2331,6 @@ async function releaseWakeLock() {
     try { await wakeLockSentinel.release(); } catch (_) {}
     wakeLockSentinel = null;
   }
-  updateAwakeIndicator();
 }
 
 el('mWake').checked = localStorage.getItem('gyrox_wake') === '1';
