@@ -22,6 +22,7 @@ static const char *TAG = "LEDS";
 /* Brake detector tuning (v1: fixed holds; the trigger threshold is a
  * user-configurable setting). */
 #define BRAKE_EMA_ALPHA    0.30f  /* per-sample EMA weight at 100 Hz       */
+#define BRAKE_STATIC_ALPHA 0.10f  /* gravity-projection tracker at 100 Hz  */
 #define BRAKE_TRIG_HOLD_MS 150    /* below threshold this long -> brake ON */
 #define BRAKE_REL_HOLD_MS  200    /* above release this long -> brake OFF  */
 #define BRAKE_RELEASE_PCT  40     /* release point = 40% of trigger depth  */
@@ -49,6 +50,7 @@ static bool s_last_valid = false;
 /* Brake state */
 static bool s_brake = false;         /* latched "braking" flag             */
 static float s_filt_fwd = 0.0f;      /* EMA of the configured forward axis */
+static float s_static_fwd = 0.0f;    /* quasi-static gravity projection    */
 static int64_t s_trig_since_us = 0;  /* below-threshold started at         */
 static int64_t s_rel_since_us = 0;   /* above-release started at           */
 static int64_t s_test_until_us = 0;  /* forced-brake window (test button)  */
@@ -275,8 +277,11 @@ void leds_apply(void)
 /* Brake detector: fed at 100 Hz with the IMU axes in g. The configured
  * forward axis is EMA-smoothed so a single bump sample can't trip it, then
  * trigger/release thresholds with hold times turn hard decel into a clean
- * brake-light signal without chatter. Also hosts the F1 staged detector
- * (car sitting still) and the forward-axis calibration capture. */
+ * brake-light signal without chatter. The trigger runs on the decel signal
+ * minus a quasi-static gravity projection, so a stop with the car sitting
+ * nose-down (or on a slope) reads as "not braking" instead of latching the
+ * light. Also hosts the F1 staged detector (car sitting still) and the
+ * forward-axis calibration capture. */
 void leds_feed_accel(float ax, float ay, float az)
 {
     int64_t now = esp_timer_get_time();
@@ -350,13 +355,24 @@ void leds_feed_accel(float ax, float ay, float az)
 
     s_filt_fwd += (fwd - s_filt_fwd) * BRAKE_EMA_ALPHA;
 
+    /* Track the standing gravity projection on the forward axis. While the
+     * total accel magnitude stays within 0.08 g of 1 g the car is not
+     * accelerating, so whatever the axis reads is gravity (nose-down rake,
+     * slopes) - not braking. The estimate freezes while dynamic, keeping
+     * real decel intact; at a stop it re-converges and the brake signal
+     * decays to zero, so the light can't latch after the event ends. */
+    if (dev <= 0.08f) {
+        s_static_fwd += (fwd - s_static_fwd) * BRAKE_STATIC_ALPHA;
+    }
+    float dyn = s_filt_fwd - s_static_fwd;
+
     /* Trigger at -threshold (config in g x100); release at 40% of that
      * depth so slow roll-offs don't chatter the lights. */
     float trig = -(float)s_cfg.light_brake_g / 100.0f;
     float rel = trig * (BRAKE_RELEASE_PCT / 100.0f);
 
     if (!s_brake) {
-        if (s_filt_fwd <= trig) {
+        if (dyn <= trig) {
             if (s_trig_since_us == 0) {
                 s_trig_since_us = now;
             } else if (now - s_trig_since_us >= BRAKE_TRIG_HOLD_MS * 1000) {
@@ -368,7 +384,7 @@ void leds_feed_accel(float ax, float ay, float az)
             s_trig_since_us = 0;
         }
     } else {
-        if (s_filt_fwd >= rel) {
+        if (dyn >= rel) {
             if (s_rel_since_us == 0) {
                 s_rel_since_us = now;
             } else if (now - s_rel_since_us >= BRAKE_REL_HOLD_MS * 1000) {
@@ -396,7 +412,7 @@ void leds_test_brake(uint32_t duration_ms)
 
 float leds_brake_g(void)
 {
-    return s_filt_fwd;
+    return s_filt_fwd - s_static_fwd;   /* decel signal, gravity removed */
 }
 
 bool leds_brake_active(void)

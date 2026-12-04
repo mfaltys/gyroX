@@ -34,7 +34,8 @@ void leds_deinit(void);
 bool leds_ready(void);
 
 /* Live brake-detector state, for the web UI setup readout. */
-float leds_brake_g(void);        /* filtered forward accel, g */
+float leds_brake_g(void);        /* decel signal: forward accel minus the
+                                  * tracked gravity projection, in g      */
 bool leds_brake_active(void);    /* brake lights currently lit */
 
 /* Forward-axis calibration: call, then push the car forward ~1 m and let
