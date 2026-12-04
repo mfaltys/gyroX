@@ -555,18 +555,35 @@ async function connectAny() {
         await sleep(800);
       }
     }
-    /* Probe which product answered. Service discovery can fail transiently
-     * right after connect() resolves (same Android gremlin as the link
-     * drops above) - retry the pair before giving up, with an honest
-     * error: the device is fine, it just wasn't ready. */
-    for (let probe = 1; probe <= 3 && !product; probe++) {
+    /* Probe which product answered. Service discovery can lag right
+     * after connect() resolves - and on Windows a wedged GATT session
+     * can outlast any amount of plain waiting (the field report was
+     * having to hit connect twice). So: patient rounds with a growing
+     * backoff, and midway a full disconnect plus a fresh GATT session,
+     * which reliably clears a stuck discovery. The device name is
+     * logged so a wrong picker pick would be visible in the record. */
+    log('Probing ' + (dev.name || 'unnamed device') + '…');
+    const probeWaits = [300, 500, 800, 1200, 1800, 2500, 3500, 5000];
+    for (let probe = 0; probe < probeWaits.length && !product; probe++) {
       try { await server.getPrimaryService(SVC_UUID); product = 'gyro'; break; }
       catch (_) { /* not the gyroX service (yet) - try the lap one */ }
       try { await server.getPrimaryService(LAP_SVC_UUID); product = 'lap'; break; }
       catch (_) { /* neither seen this round */ }
-      if (probe < 3) {
-        log('Service probe ' + probe + ' failed - device not ready, retrying…');
-        await sleep(500);
+      if (probe >= probeWaits.length - 1) break;
+      if (probe === 2) {
+        /* Fresh GATT session: disconnect + reconnect reliably clears
+         * a wedged discovery on Windows. */
+        log('Service probe stalled - refreshing the GATT session…');
+        try { await dev.gatt.disconnect(); } catch (_) {}
+        await sleep(400);
+        for (let ra = 0; ra < 2; ra++) {
+          try { server = await dev.gatt.connect(); break; }
+          catch (e) { if (ra) throw e; await sleep(500); }
+        }
+        if (!server.connected) throw new Error('Link dropped during reconnect');
+      } else {
+        log('Service probe ' + (probe + 1) + ' failed - device not ready, retrying…');
+        await sleep(probeWaits[probe]);
       }
     }
     if (!product) throw new Error('Not a gyroX or LapBase device - it may not be ready yet, try again');
@@ -728,7 +745,11 @@ async function openLapConnection() {
     lapBleVer = info.ble_ver || 1;
     el('lOtaInstalled').textContent = lapVersion || '-';
     lapLoadOtaVersions();
-    log('Base station: ' + info.model + ' v' + info.version, 'ok');
+    /* info.version comes from git-describe and already carries the
+     * leading v - normalize to a single v and trim any hash suffix,
+     * matching the status pill (no more double-v in the log). */
+    const logVer = String(info.version || '?').replace(/^v/, '').replace(/-g[0-9a-fA-F]+.*$/, '');
+    log('Base station: ' + info.model + ' v' + logVer, 'ok');
   } catch (e) { /* status stays generic */ }
   /* Pull the latest-lap snapshot: laps recorded before this connection
    * exist only in the base station's store - notifications only carry
