@@ -972,7 +972,7 @@ function lapUpdateOtaStatus() {
     return;
   }
   if (!lapChrOtac) {
-    el('lOtaState').textContent = 'Base firmware is too old for OTA - flash it once over USB.';
+    el('lOtaState').textContent = 'Hub firmware is too old for OTA - flash it once over USB.';
     row.style.display = 'none';
     btn.disabled = true;
     return;
@@ -1292,11 +1292,11 @@ async function lapOtaUpload() {
 
 
   const totalBytes = (baseBytes ? baseBytes.length : 0) + (detBytes ? detBytes.length : 0);
-  const targets = [baseNeeds ? 'base' : null, detNeeds ? 'detector' : null].filter(Boolean).join(' + ');
+  const targets = [detNeeds ? 'Timer' : null, baseNeeds ? 'Hub' : null].filter(Boolean).join(' + ');
   if (!confirm('Flash ' + (rel ? rel.tag : 'the local files') + ' to the ' + targets + ' (' +
                (totalBytes / 1048576).toFixed(2) + ' MB, ~' +
                Math.max(1, Math.round(totalBytes / OTA_BYTES_PER_SEC / 60)) +
-               ' min over BLE + ~30 s detector pull)? Do not power off.')) return;
+               ' min over BLE + ~30 s Timer pull)? Do not power off.')) return;
 
   lapOtaBusy = true;
   el('btnLapOta').disabled = true;
