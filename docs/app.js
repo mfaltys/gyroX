@@ -932,9 +932,9 @@ function lapUpdateOtaStatus() {
    * path flashes exactly the attached bins, no release needed. */
   if (baseFile || detFile) {
     el('lOtaState').textContent =
-      (baseFile ? 'Base: local file armed' : 'Base: ' + (lapVersion || 'version unknown')) +
+      (detFile ? 'Timer: local file armed' : 'Timer: ' + (lapDetVersion || 'version unknown')) +
       ' · ' +
-      (detFile ? 'Detector: local file armed' : 'Detector: ' + (lapDetVersion || 'version unknown'));
+      (baseFile ? 'Hub: local file armed' : 'Hub: ' + (lapVersion || 'version unknown'));
     el('lOtaBox').classList.remove('ok', 'update');
     el('lOtaBox').classList.add('update');
     btn.textContent = baseFile && detFile ? 'Flash base + detector (local)'
@@ -968,7 +968,7 @@ function lapUpdateOtaStatus() {
              : ds === 'local' ? 'local file armed'
              : ds === 'unknown' ? 'version unknown'
              : (lapDetVersion === sel.tag ? 'up to date' : 'current (dev build)');
-  el('lOtaState').textContent = 'Base: ' + bTxt + ' · Detector: ' + dTxt;
+  el('lOtaState').textContent = 'Timer: ' + dTxt + ' · Hub: ' + bTxt;
 
   const actionable = bs !== 'current' || ds !== 'current';
   if (actionable) {
@@ -1025,12 +1025,12 @@ async function lapWaitDetVersion(baseline, timeoutMs) {
          * INFO every 2 s, so it can tell the user exactly what the
          * detector is doing (claiming the update vs pulling it). */
         if (info.det_upd === 1) {
-        el('lOtaMsg').innerHTML = "<span class='spin'></span>Detector is pulling the update over I2C…";
+        el('lOtaMsg').innerHTML = "<span class='spin'></span>Timer is pulling its update…";
         } else {
-        el('lOtaMsg').innerHTML = "<span class='spin'></span>Waiting for the detector to claim the update…";
+        el('lOtaMsg').innerHTML = "<span class='spin'></span>Waiting for the Timer to start…";
         }
         if (info.det_upd === 2) return true;
-        if (info.det_upd === 3) { log('Detector pull failed on the device after 3 attempts', 'err'); return false; }
+        if (info.det_upd === 3) { log('Timer update failed on the device after 3 attempts', 'err'); return false; }
         if (baseline && info.det_version !== baseline) return true;
       }
     } catch (e) { /* transient GATT hiccup - keep polling */ }
@@ -1154,8 +1154,8 @@ async function lapStreamBytes(ctrl, beginCmd, bytes, from, span, label) {
  * reconnect (the page's auto-reconnect loop does the dialing). */
 async function flashBasePhase(rel, bytes, from, span) {
   const ctrl = (o) => lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
-  el('lOtaMsg').textContent = 'Flashing the base…';
-  await lapStreamBytes(ctrl, 'begin', bytes, from, span, 'Flashing base');
+  el('lOtaMsg').textContent = 'Flashing the Hub…';
+  await lapStreamBytes(ctrl, 'begin', bytes, from, span, 'Flashing Hub');
   try {
     await ctrl({ cmd: 'complete' });
   } catch (e) {
@@ -1165,7 +1165,7 @@ async function flashBasePhase(rel, bytes, from, span) {
     log('complete ack lost at the reboot - judging by the reconnect', 'err');
   }
   log('Base flashed - rebooting, waiting for reconnect…', 'ok');
-  el('lOtaMsg').innerHTML = "<span class='spin'></span>Base updated - waiting for the reconnect…";
+  el('lOtaMsg').innerHTML = "<span class='spin'></span>Hub updated - waiting for the reconnect…";
   /* the drop fires onLapDisconnected -> scheduleLapReconnect (3 s) */
   const ok = await lapWaitReconnect(45000);
   if (!ok) throw new Error('Base did not reconnect after its update');
@@ -1182,8 +1182,8 @@ async function flashBasePhase(rel, bytes, from, span) {
  * detector then pulls the image over I2C on its own schedule. */
 async function relayDetectorPhase(rel, bytes, from, span) {
   const ctrl = (o) => lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
-  el('lOtaMsg').textContent = 'Relaying the detector image…';
-  await lapStreamBytes(ctrl, 'det_begin', bytes, from, span, 'Relaying detector');
+  el('lOtaMsg').textContent = 'Updating the Timer…';
+  await lapStreamBytes(ctrl, 'det_begin', bytes, from, span, 'Updating Timer');
   await ctrl({ cmd: 'complete' });   /* the base routes complete by session mode (base vs detector) */
   log('Detector image staged - the detector pulls it over I2C', 'ok');
 }
@@ -1208,7 +1208,7 @@ async function lapOtaUpload() {
   const baseNeeds = bs !== 'current';
   const detNeeds = ds !== 'current';
   if (!baseNeeds && !detNeeds) {
-    el('lOtaMsg').textContent = 'Both the base and the detector are already on ' + (rel ? rel.tag : 'the attached versions');
+    el('lOtaMsg').textContent = 'The Timer and Hub are already on ' + (rel ? rel.tag : 'the attached versions');
     return;
   }
 
@@ -1280,7 +1280,7 @@ async function lapOtaUpload() {
          * (det_upd: 1 pulling, 2 applied, 3 failed). The base must
          * never reboot while the pull is streaming. */
         staged = await lapWaitDetVersion(detBefore, 150000);
-        if (staged) log('Detector updated to ' + (lapDetVersion || 'new firmware'), 'ok');
+        if (staged) log('Timer updated to ' + (lapDetVersion || 'new firmware'), 'ok');
         else log('Detector update not confirmed in time', 'err');
       }
       if (relayError && baseNeeds) {
@@ -1295,11 +1295,11 @@ async function lapOtaUpload() {
         baseFlashed = true;
         staged = ok;
       }
-      if (!staged && !baseNeeds) throw new Error('Detector update failed - see the log');
+      if (!staged && !baseNeeds) throw new Error('Timer update failed - see the log');
     }
     if (baseNeeds && !baseFlashed) {
       if (!baseBytes) {
-        el('lOtaMsg').textContent = 'Base skipped: no image available (publish a release or attach a local file).';
+        el('lOtaMsg').textContent = 'Hub skipped: no image available (publish a release or attach a local file).';
         lapUpdateOtaStatus();
         return;
       }
