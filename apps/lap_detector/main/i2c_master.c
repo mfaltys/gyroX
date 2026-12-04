@@ -99,6 +99,28 @@ esp_err_t i2c_master_send_lap_detected(const uint8_t *mac,
     return ret;
 }
 
+esp_err_t i2c_master_send_presence(const uint8_t *mac, const char *name, int8_t rssi)
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    /* [0x06][mac(6)][rssi(1)][name(21, NUL-padded)] */
+    uint8_t msg[29];
+    msg[0] = LAP_I2C_CMD_PRESENCE;
+    memcpy(&msg[1], mac, 6);
+    msg[7] = (uint8_t)rssi;
+    memset(&msg[8], 0, 21);
+    if (name) {
+        size_t nlen = strlen(name);
+        if (nlen > 20) nlen = 20;
+        memcpy(&msg[8], name, nlen);
+    }
+    esp_err_t ret = i2c_master_transmit(s_dev_handle, msg, sizeof(msg), 100);
+    if (ret != ESP_OK) {
+        bus_recover();
+    }
+    return ret;
+}
 esp_err_t i2c_master_send_heartbeat(const char *version, uint8_t ota_state)
 {
     if (!s_ready) {

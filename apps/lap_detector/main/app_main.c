@@ -228,10 +228,17 @@ static void detector_pull_update(uint32_t size, uint32_t crc)
 }
 
 /* Main task: processes lap events and sends I2C messages */
+/* Race staging: forward one visible car to the base (2 s cadence). */
+static void presence_send_cb(const uint8_t *mac, const char *name, int8_t rssi, void *arg)
+{
+    (void)arg;
+    i2c_master_send_presence(mac, name ? name : "", rssi);
+}
 static void detector_task(void *arg)
 {
     (void)arg;
     uint32_t last_heartbeat = 0;
+    uint32_t last_presence = 0;
     uint32_t last_settings_poll = 0;
 
     /* Set up LED */
@@ -280,6 +287,11 @@ static void detector_task(void *arg)
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "Heartbeat send failed: %s", esp_err_to_name(ret));
             }
+        }
+        /* Race staging: report visible cars to the base every 2 s. */
+        if (now_ms - last_presence >= 2000) {
+            last_presence = now_ms;
+            lap_detection_for_visible(presence_send_cb, NULL);
         }
 
         /* Poll the base station's settings register (1 Hz). v2 frame:

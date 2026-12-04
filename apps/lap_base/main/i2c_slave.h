@@ -22,6 +22,7 @@ extern "C" {
 #define LAP_I2C_CMD_HEARTBEAT    0x03
 #define LAP_I2C_CMD_OTA_START    0x04
 #define LAP_I2C_CMD_OTA_DONE     0x05
+#define LAP_I2C_CMD_PRESENCE     0x06
 #define LAP_I2C_CMD_ERROR        0xFF
 
 /* Car name buffer size */
@@ -66,6 +67,10 @@ typedef void (*i2c_slave_clear_cb_t)(void);
 
 /* Register clear callback. */
 void i2c_slave_set_clear_cb(i2c_slave_clear_cb_t cb);
+
+/* Race staging: one visible car per message (mac + rssi + name). */
+typedef void (*i2c_slave_presence_cb_t)(const uint8_t *mac, const char *name, int8_t rssi);
+void i2c_slave_set_presence_cb(i2c_slave_presence_cb_t cb);
 
 #ifdef __cplusplus
 }

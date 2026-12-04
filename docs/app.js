@@ -255,10 +255,11 @@ function handleLapPayload(value) {
     const obj = JSON.parse(lapNotifyBuf);
     lapNotifyBuf = '';
     if (obj && typeof obj.ota === 'number') { lapOtaAcked = obj.ota; return; }
+    if (obj && obj.race) { raceHandleMsg(obj); return; }
     if (obj && obj.event === 'lap') onLapReceived(obj);
     else if (obj && obj.event === 'laps') onLapSnapshot(obj);
   } catch (e) {
-    if (lapNotifyBuf.length > 600) lapNotifyBuf = '';
+    if (lapNotifyBuf.length > 2000) lapNotifyBuf = '';
   }
 }
 
@@ -327,6 +328,17 @@ function onLapSnapshot(obj) {
 }
 
 function onLapReceived(obj) {
+  if (raceModeOn) {
+    const macHex = carMac.replace(/:/g, '').toUpperCase();
+    /* The finish-lap crossing announces the place - always spoken,
+     * bypassing any debounce. Everything else is carried by the events. */
+    const pi = (racePendingPlaces || []).findIndex(p => p.m === macHex || p.n === carName);
+    if (pi >= 0) {
+      const p = racePendingPlaces.splice(pi, 1)[0];
+      if (el('mAutoSpeak').checked) speakText(RACE_ORDINALS[p.place - 1] + ' place, ' + carName + '!');
+    }
+    return;
+  }   /* the leaderboard + race events carry everything */
   const carMac = obj.car_mac || 'unknown';
   const carName = obj.car_name || 'Unknown Car';
   const lapNumber = obj.lap_number || 0;
@@ -340,6 +352,7 @@ function onLapReceived(obj) {
   car.name = carName;  /* update in case name changed */
   car.laps.push({ lap: lapNumber, ms: lapTimeMs });
   if (car.laps.length > 10) car.laps.shift();  /* rolling 10 */
+
 
   /* Auto-announce: speak the lap the moment it lands (if toggled) */
   const autoSpeak = el('mAutoSpeak');
@@ -496,6 +509,13 @@ function speakLap(carName, lapNumber, lapTimeMs) {
   if (sayNum) parts.push('lap ' + lapNumber);
   parts.push(timeText);
   const text = parts.join(', ');
+  return speakText(text);
+}
+
+/* Core speaker: applies the chosen voice, English-number spelling, and
+ * the queue flush. Shared by lap callouts and race announcements. */
+function speakText(text) {
+  if (!('speechSynthesis' in window)) return false;
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-US';
   const v = chosenVoice();
@@ -510,11 +530,9 @@ function speakLap(carName, lapNumber, lapTimeMs) {
   }
   utterance.rate = 1.0;
   utterance.volume = ttsVolume();
-  /* Flush the queue before speaking: a new lap always supersedes the
-   * previous callout, and a stalled utterance anywhere in the queue
-   * delays every announcement after it - the #1 cause of laggy TTS.
-   * cancel()+immediate speak() can drop the new utterance on some
-   * engines, so speak from a short timeout instead. */
+  /* Flush the queue before speaking: a new announcement always
+   * supersedes the previous one. cancel()+immediate speak() can drop
+   * the new utterance on some engines, so speak from a timeout. */
   const synth = window.speechSynthesis;
   synth.cancel();
   setTimeout(() => synth.speak(utterance), 60);
@@ -795,6 +813,7 @@ async function openLapConnection() {
 }
 
 function onLapDisconnected() {
+  raceResetUi();   // the race panel is session-only
   if (!lapConnected) return;
   log('Base station link lost', 'err');
   lapServer = null;
@@ -2439,3 +2458,236 @@ if (!navigator.bluetooth) {
   log('Web Bluetooth not available in this browser - use Chrome/Edge on Android.', 'err');
 }
 
+
+
+/* -------- Race mode -------- */
+let raceModeOn = false;
+let raceState = { state: 'idle', fmt: 0, goal: 10, racers: [] };
+let raceInfoTimer = null;
+let raceAudioCtx = null;
+let racePrevFin = {};
+let racePendingPlaces = [];
+const RACE_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh', 'Eighth'];
+
+function raceEsc(t) { return String(t == null ? '' : t).replace(/[^A-Za-z0-9 ._-]/g, ''); }
+function raceFmtSec(ms) { return (ms / 1000).toFixed(2) + 's'; }
+
+/* Short tick for a crossing - distinct from the countdown beeps. */
+function raceDing() {
+  try {
+    raceAudioCtx = raceAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = raceAudioCtx.currentTime;
+    const o = raceAudioCtx.createOscillator(), g = raceAudioCtx.createGain();
+    o.type = 'sine';
+    o.frequency.value = 1760;
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.exponentialRampToValueAtTime(0.15, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+    o.connect(g); g.connect(raceAudioCtx.destination);
+    o.start(t0); o.stop(t0 + 0.1);
+  } catch (_) {}
+}
+
+function raceBeep(hi) {
+  try {
+    raceAudioCtx = raceAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const t0 = raceAudioCtx.currentTime;
+    const o = raceAudioCtx.createOscillator(), g = raceAudioCtx.createGain();
+    o.type = 'square';
+    o.frequency.value = hi ? 1400 : 880;
+    g.gain.setValueAtTime(0.001, t0);
+    g.gain.exponentialRampToValueAtTime(0.25, t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + (hi ? 0.5 : 0.18));
+    o.connect(g); g.connect(raceAudioCtx.destination);
+    o.start(t0); o.stop(t0 + (hi ? 0.55 : 0.2));
+  } catch (_) {}
+}
+
+function raceCtrl(o) {
+  if (!lapChrOtac) return Promise.reject(new Error('not connected'));
+  return lapChrOtac.writeValue(new TextEncoder().encode(JSON.stringify(o)));
+}
+
+function raceSend(op, extra) {
+  const o = Object.assign({ cmd: 'race', op: op }, extra || {});
+  return raceCtrl(o);
+}
+
+function raceApplyState() {
+  const st = raceState.state;
+  el('raceSetup').style.display = (st === 'arming' || st === 'idle') ? '' : 'none';
+  el('raceLive').style.display = (st === 'running' || st === 'finishing') ? '' : 'none';
+  el('raceResults').style.display = st === 'finished' ? '' : 'none';
+  el('raceOverlay').style.display = st === 'countdown' ? 'flex' : 'none';
+  if (st === 'countdown') el('raceCountNum').textContent = '';
+}
+
+function raceHandleMsg(o) {
+  const k = o.race;
+  if (k === 'state') { raceState.state = o.s; raceApplyState(); if (o.s === 'arming') { racePollInfo(); } }
+  else if (k === 'countdown') { raceState.state = 'countdown'; raceApplyState(); el('raceCountNum').textContent = o.n; raceBeep(false); }
+  else if (k === 'go') {
+    raceState.state = 'running'; raceState.goal = o.goal;
+    el('raceOverlay').style.display = 'flex'; el('raceCountNum').textContent = 'GO!'; raceBeep(true);
+    setTimeout(() => { raceApplyState(); }, 900);
+  }
+  else if (k === 'leaderlap') {
+    if (el('mAutoSpeak').checked) speakLap(o.n, o.lap, o.ms);
+  }
+  else if (k === 'firstfinish') {
+    raceDing();
+  }
+  else if (k === 'standings') {
+    raceState.state = o.st; raceState.goal = o.goal; raceState.racers = o.rs || [];
+    raceApplyState(); raceRenderBoard();
+    /* Finish-line dings + place callouts for NEW finishers: the first
+     * got the gun beep, the rest get the ding; their places are spoken
+     * with their own lap events. */
+    let finCount = 0;
+    for (const r of raceState.racers) {
+      if (!r.fin) continue;
+      finCount++;
+      if (racePrevFin[r.n]) continue;
+      if (finCount > 1) raceDing();
+      racePendingPlaces.push({ m: r.m, n: r.n, place: finCount });
+      racePrevFin[r.n] = 1;
+    }
+  }
+  else if (k === 'finishing') { raceState.state = 'finishing'; raceApplyState(); log('Race finishing - complete the lap you are on…'); }
+  else if (k === 'finished') {
+    raceState.state = 'finished'; raceState.racers = o.rs || [];
+    raceApplyState(); raceRenderResults();
+    log('Race complete', 'ok');
+
+  }
+}
+
+function raceRenderBoard() {
+  const board = el('raceBoard'); board.innerHTML = '';
+  if (!(raceState.racers || []).length) { board.innerHTML = '<div class="msg">Waiting for laps…</div>'; return; }
+  raceState.racers.forEach((r, i) => {
+    const div = document.createElement('div');
+    div.className = 'race-card' + (i === 0 ? ' lead' : '');
+    const lapTxt = 'lap ' + r.l + '/' + raceState.goal;
+    let gapTxt = '';
+    if (!r.fin) {
+      if (r.dn > 0) gapTxt = '+' + r.dn + ' lap' + (r.dn > 1 ? 's' : '');
+      else if (r.gap > 0) gapTxt = '+' + (r.gap / 1000).toFixed(2) + 's';
+      else if (i === 0) gapTxt = 'leader';
+    }
+    div.innerHTML =
+      '<div class="race-place">' + (i + 1) + '</div>' +
+      '<div class="race-name">' + raceEsc(r.n) + '</div>' +
+      '<div class="race-stat">' + lapTxt + '<br>last ' + raceFmtSec(r.last) + ' · best ' + raceFmtSec(r.best) +
+      (gapTxt ? '<br><span class="race-gap">' + raceEsc(gapTxt) + '</span>' : '') + '</div>';
+    board.appendChild(div);
+  });
+}
+
+function raceRenderResults() {
+  const list = el('raceResultsList'); list.innerHTML = '';
+  (raceState.racers || []).forEach((r, i) => {
+    const div = document.createElement('div');
+    div.className = 'race-card' + (i === 0 ? ' lead' : '');
+    div.innerHTML = '<div class="race-place">' + (i + 1) + '</div>' +
+      '<div class="race-name">' + raceEsc(r.n) + '</div>' +
+      '<div class="race-stat">' + r.l + ' laps<br>best ' + raceFmtSec(r.best) + '</div>';
+    list.appendChild(div);
+  });
+}
+
+function raceRenderChips(staged) {
+  el('raceStagedMsg').textContent = staged.length ? (staged.length + ' car(s) staged') : 'Stage the cars next to the timer…';
+  const box = el('raceChips'); box.innerHTML = '';
+  staged.forEach((c) => {
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.innerHTML = raceEsc(c.n) + ' (' + c.r + ') <span class="x">✕</span>';
+    chip.querySelector('.x').addEventListener('click', async () => {
+      try { await raceSend('remove', { mac: c.m }); } catch (_) {}
+      racePollInfo();
+    });
+    box.appendChild(chip);
+  });
+}
+
+async function racePollInfo() {
+  if (!raceModeOn || !lapChrInfo) return;
+  try {
+    const info = JSON.parse(new TextDecoder().decode((await lapChrInfo.readValue()).buffer));
+    if (info.race) {
+      if (info.race.state && info.race.state !== raceState.state) {
+        raceState.state = info.race.state;
+        raceState.fmt = info.race.fmt; raceState.goal = info.race.laps;
+        raceApplyState();
+      }
+      if (info.race.state === 'arming') raceRenderChips(info.race.staged || []);
+    }
+  } catch (_) {}
+}
+
+function raceSetModeUI(on) {
+  el('segRace').classList.toggle('on', on);
+  el('segPractice').classList.toggle('on', !on);
+  el('racePanel').style.display = on ? '' : 'none';
+  el('lapBig').style.display = on ? 'none' : '';
+  el('lapList').style.display = on ? 'none' : '';
+  el('lapClearRow').style.display = on ? 'none' : '';
+}
+
+async function raceSetMode(on) {
+  if (!lapConnected || !lapChrOtac) { log('Connect to the base station first', 'err'); return; }
+  if (on === raceModeOn) return;
+  if (on) {
+    raceModeOn = true;
+    raceSetModeUI(true);
+    try { await raceSend('arm'); } catch (e) { log('Race arm failed: ' + e.message, 'err'); }
+    racePollInfo();
+    raceInfoTimer = setInterval(racePollInfo, 1000);
+  } else {
+    if (raceState.state === 'countdown' || raceState.state === 'running' || raceState.state === 'finishing') {
+      if (!confirm('A race is in progress - abort it and leave?')) return;
+      try { await raceSend('abort'); } catch (_) {}
+    }
+    raceModeOn = false;
+    clearInterval(raceInfoTimer); raceInfoTimer = null;
+    raceState.state = 'idle'; raceState.racers = [];
+    raceSetModeUI(false); raceApplyState();
+  }
+}
+
+
+
+
+function raceResetUi() {
+  if (raceInfoTimer) { clearInterval(raceInfoTimer); raceInfoTimer = null; }
+  raceModeOn = false;
+  raceState.state = 'idle'; raceState.racers = [];
+  raceSetModeUI(false); raceApplyState();
+}
+
+el('segRace').addEventListener('click', () => raceSetMode(true));
+el('segPractice').addEventListener('click', () => raceSetMode(false));
+el('btnRaceStart').addEventListener('click', async () => {
+  try {
+    if (raceState.state !== 'arming') await raceSend('arm');
+    await raceSend('setup', { laps: Number(el('raceLaps').value) || 10 });
+    await raceSend('start');
+    log('Race countdown started', 'ok');
+  } catch (e) { log('Race start failed: ' + e.message, 'err'); }
+});
+el('btnRaceLeave').addEventListener('click', () => raceSetMode(false));
+el('btnRaceFinalize').addEventListener('click', async () => {
+  try { await raceSend('finalize'); } catch (e) { log('Finalize failed: ' + e.message, 'err'); }
+});
+el('btnRaceAbort').addEventListener('click', async () => {
+  if (!confirm('Abort the race and discard results?')) return;
+  try {
+    await raceSend('abort');
+    await raceSend('arm');   /* straight back to arming for the next heat */
+  } catch (e) { log('Abort failed: ' + e.message, 'err'); }
+});
+el('btnRaceAgain').addEventListener('click', async () => {
+  try { await raceSend('arm'); } catch (e) { log('Arm failed: ' + e.message, 'err'); }
+});
+el('btnRaceDone').addEventListener('click', () => raceSetMode(false));

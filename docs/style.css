@@ -331,3 +331,19 @@ body.dev .shell.off #tab-advanced { opacity: 1; pointer-events: auto; user-selec
   margin-right: 6px;
 }
 @keyframes gyroxspin { to { transform: rotate(360deg); } }
+
+/* -------- Race mode -------- */
+.mode-seg { display: flex; gap: 6px; margin: 10px 0 6px; }
+.mode-seg .seg { flex: 1; padding: 6px 0; border-radius: 8px; border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; font-weight: 700; font-size: 12px; letter-spacing: .5px; cursor: pointer; }
+.mode-seg .seg.on { background: var(--accent); color: #002233; border-color: var(--accent); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 12px; background: rgba(77,163,255,.15); border: 1px solid rgba(77,163,255,.4); font-size: 12px; }
+.chip .x { cursor: pointer; opacity: .65; font-weight: 700; }
+.race-card { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.04); margin: 5px 0; }
+.race-card.lead { border: 1px solid var(--accent); background: rgba(77,163,255,.10); }
+.race-place { font-size: 16px; font-weight: 800; width: 28px; text-align: center; color: var(--accent); }
+.race-name { flex: 1; font-weight: 700; }
+.race-stat { font-size: 11px; opacity: .85; text-align: right; line-height: 1.5; }
+.race-gap { opacity: .8; }
+#raceOverlay { position: fixed; inset: 0; background: rgba(2,8,16,.9); display: flex; align-items: center; justify-content: center; z-index: 60; }
+#raceCountNum { font-size: 96px; font-weight: 800; color: var(--accent); }

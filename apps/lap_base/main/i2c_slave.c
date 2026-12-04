@@ -25,6 +25,7 @@ static bool s_ready = false;
 
 static i2c_slave_lap_cb_t s_lap_cb = NULL;
 static i2c_slave_clear_cb_t s_clear_cb = NULL;
+static i2c_slave_presence_cb_t s_presence_cb = NULL;
 
 /* ---- Settings register + detector-update channel ----
  * Served to the detector's master read. Frame v2 (13 bytes):
@@ -409,6 +410,17 @@ esp_err_t i2c_slave_process(void)
         ESP_LOGD(TAG, "Detector heartbeat: ver=%s ota_state=%u", s_det_version, s_det_ota_state);
         break;
 
+    case LAP_I2C_CMD_PRESENCE:
+        /* Race staging: [mac(6)][rssi(1)][name(21 NUL-padded)] */
+        if (s_presence_cb && cmd.data_len >= 7) {
+            int nlen = cmd.data_len - 7;
+            if (nlen > 20) nlen = 20;
+            char nm[21];
+            memcpy(nm, &cmd.data[7], nlen);
+            nm[nlen] = 0;
+            s_presence_cb(cmd.data, nm, (int8_t)cmd.data[6]);
+        }
+        break;
     case LAP_I2C_CMD_OTA_START:
         /* Detector begins pulling the staged image - stream from 0. */
         s_stream_ticks = 0;
@@ -498,4 +510,9 @@ void i2c_slave_set_lap_cb(i2c_slave_lap_cb_t cb)
 void i2c_slave_set_clear_cb(i2c_slave_clear_cb_t cb)
 {
     s_clear_cb = cb;
+}
+
+void i2c_slave_set_presence_cb(i2c_slave_presence_cb_t cb)
+{
+    s_presence_cb = cb;
 }

@@ -72,6 +72,12 @@ int lap_detection_get_car_count(void);
 /* Get the latest lap time for a specific car (milliseconds). */
 uint32_t lap_detection_get_last_lap(const uint8_t *mac);
 
+/* Race staging: iterate the cars currently inside the detection
+ * window (RSSI at or above the exit threshold) and invoke cb for each. */
+#define LAP_PRESENCE_FRESH_MS 1500  /* presence requires a sample this fresh */
+typedef void (*lap_presence_cb_t)(const uint8_t *mac, const char *name, int8_t rssi, void *arg);
+void lap_detection_for_visible(lap_presence_cb_t cb, void *arg);
+
 #ifdef __cplusplus
 }
 #endif

@@ -34,6 +34,7 @@ void ble_lap_stop(void);
 bool ble_lap_is_running(void);
 
 /* Periodic housekeeping (idle-listener watchdog). Call from the main loop. */
+void ble_lap_notify_data(const char *json);
 void ble_lap_service(void);
 
 /* Notify connected phone(s) of a new lap event.
@@ -41,7 +42,9 @@ void ble_lap_service(void);
 esp_err_t ble_lap_notify_lap(const char *car_name,
                              const char *car_mac,
                              uint32_t lap_number,
-                             uint32_t lap_time_ms);
+                             uint32_t lap_time_ms,
+                             int race_lap,
+                             uint32_t race_time_ms);
 
 #ifdef __cplusplus
 }

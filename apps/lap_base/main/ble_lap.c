@@ -9,6 +9,7 @@
 
 #include "ble_lap.h"
 #include "lap_store.h"
+#include "race.h"
 #include "battery.h"
 
 #include <string.h>
@@ -293,6 +294,8 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             /* Detector I2C-pull outcome: 0 idle, 1 pulling, 2 applied, 3 failed. */
             cJSON_AddNumberToObject(r, "det_upd",
                                     i2c_slave_get_det_upd_state());
+            /* Race mode state + staged cars (race panel). */
+            cJSON_AddItemToObject(r, "race", race_info_json());
             uint32_t total = 0;
             for (int i = 0; i < store->car_count; i++) {
                 total += store->cars[i].total_laps;
@@ -419,6 +422,39 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             cJSON *cmd = cJSON_GetObjectItem(root, "cmd");
             const char *cmd_s = cmd && cJSON_IsString(cmd) ? cmd->valuestring : "";
 
+            if (strcmp(cmd_s, "race") == 0) {
+                /* Race control: {"cmd":"race","op":"setup|arm|start|",
+                 *   "finalize"|"abort"|"remove","fmt":..,"laps":..,
+                 *   "secs":..,"mac":"AABBCCDDEEFF"} */
+                cJSON *opj = cJSON_GetObjectItem(root, "op");
+                const char *op = (opj && cJSON_IsString(opj)) ? opj->valuestring : "";
+                int rop = -1;
+                if (strcmp(op, "setup") == 0) {
+                    cJSON *lj = cJSON_GetObjectItem(root, "laps");
+                    rop = race_setup(lj && cJSON_IsNumber(lj) ? lj->valueint : 10);
+                } else if (strcmp(op, "arm") == 0) {
+                    rop = race_arm();
+                } else if (strcmp(op, "start") == 0) {
+                    rop = race_start();
+                } else if (strcmp(op, "finalize") == 0) {
+                    rop = race_finalize();
+                } else if (strcmp(op, "abort") == 0) {
+                    rop = race_abort();
+                } else if (strcmp(op, "remove") == 0) {
+                    cJSON *mj = cJSON_GetObjectItem(root, "mac");
+                    uint8_t rm[6] = {0};
+                    if (mj && cJSON_IsString(mj) && strlen(mj->valuestring) >= 12) {
+                        for (int k = 0; k < 6; k++) {
+                            unsigned v = 0;
+                            sscanf(mj->valuestring + k * 2, "%2x", &v);
+                            rm[k] = (uint8_t)v;
+                        }
+                    }
+                    rop = race_remove(rm);
+                }
+                cJSON_Delete(root);
+                return rop == 0 ? 0 : BLE_ATT_ERR_WRITE_NOT_PERMITTED;
+            }
             if (strcmp(cmd_s, "begin") == 0) {
                 cJSON *sz = cJSON_GetObjectItem(root, "size");
                 int32_t size = sz && cJSON_IsNumber(sz) ? (int32_t)sz->valueint : 0;
@@ -919,7 +955,9 @@ bool ble_lap_is_running(void)
 esp_err_t ble_lap_notify_lap(const char *car_name,
                              const char *car_mac,
                              uint32_t lap_number,
-                             uint32_t lap_time_ms)
+                             uint32_t lap_time_ms,
+                             int race_lap,
+                             uint32_t race_time_ms)
 {
     cJSON *r = cJSON_CreateObject();
     cJSON_AddStringToObject(r, "event", "lap");
@@ -928,6 +966,10 @@ esp_err_t ble_lap_notify_lap(const char *car_name,
     cJSON_AddNumberToObject(r, "lap_number", lap_number);
     cJSON_AddNumberToObject(r, "lap_time_ms", lap_time_ms);
     cJSON_AddNumberToObject(r, "lap_time_sec", (double)lap_time_ms / 1000.0);
+    if (race_lap >= 0) {
+        cJSON_AddNumberToObject(r, "race_lap", race_lap);
+        cJSON_AddNumberToObject(r, "race_time_ms", race_time_ms);
+    }
 
     char *json = cJSON_PrintUnformatted(r);
     cJSON_Delete(r);
@@ -957,4 +999,19 @@ esp_err_t ble_lap_notify_lap(const char *car_name,
 
     free(json);
     return ret;
+}
+
+/* Broadcast an arbitrary JSON blob to every subscribed listener.
+ * Used by the race module (standings, countdown, results). Takes a
+ * plain const pointer - notify_json duplicates the string. */
+void ble_lap_notify_data(const char *json)
+{
+    if (s_chr_data_handle == 0 || !json) return;
+    for (int i = 0; i < LAP_MAX_CONNECTIONS; i++) {
+        lap_conn_t *c = &s_conns[i];
+        if (c->active && c->subscribed) {
+            notify_json(c->handle, s_chr_data_handle, json);
+            c->last_seen_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
+        }
+    }
 }

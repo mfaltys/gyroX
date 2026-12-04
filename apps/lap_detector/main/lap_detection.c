@@ -282,3 +282,17 @@ uint32_t lap_detection_get_last_lap(const uint8_t *mac)
     int idx = find_car(mac);
     return idx >= 0 ? s_cars[idx].last_lap_time_ms : 0;
 }
+void lap_detection_for_visible(lap_presence_cb_t cb, void *arg)
+{
+    if (!cb) return;
+    uint32_t now = (uint32_t)(esp_timer_get_time() / 1000ULL);
+    for (int i = 0; i < MAX_TRACKED_CARS; i++) {
+        car_track_t *c = &s_cars[i];
+        if (!c->active || !c->filt_valid) continue;
+        if (c->filt_rssi < s_exit_rssi) continue;   /* outside the window */
+        /* A powered-off car leaves its last strong RSSI behind - require
+         * a FRESH sample so stale table entries never read as staged. */
+        if (now - c->last_seen_ms > LAP_PRESENCE_FRESH_MS) continue;
+        cb(c->mac, c->name[0] ? c->name : NULL, c->filt_rssi, arg);
+    }
+}

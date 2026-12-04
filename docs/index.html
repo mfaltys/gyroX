@@ -320,10 +320,36 @@
         <div class="lap-big-time" id="lapBigTime">--</div>
         <div class="lap-big-sub" id="lapBigSub">waiting for laps…</div>
       </div>
+      <div id="raceModeSwitch" class="mode-seg">
+        <button id="segPractice" class="seg on">Practice</button>
+        <button id="segRace" class="seg">Race</button>
+      </div>
+      <div id="racePanel" style="display:none">
+        <div id="raceSetup" class="ota-box">
+          <div class="sep">Race setup</div>
+          <div class="row" id="raceLapsRow"><label>Laps</label><input type="number" id="raceLaps" value="10" min="1" max="32"></div>
+          <div class="msg" id="raceStagedMsg">Stage the cars next to the timer…</div>
+          <div id="raceChips" class="chips"></div>
+          <div class="row act"><button id="btnRaceStart" class="btn-full">Start race</button></div>
+          <div class="row act"><button id="btnRaceLeave" class="btn-full secondary">Back to practice</button></div>
+        </div>
+        <div id="raceLive" style="display:none">
+          <div id="raceBoard" class="race-board"></div>
+          <div class="row act"><button id="btnRaceFinalize" class="btn-full">Finalize now</button></div>
+          <div class="row act"><button id="btnRaceAbort" class="btn-full secondary">Abort race</button></div>
+        </div>
+        <div id="raceResults" style="display:none">
+          <div class="sep">Results</div>
+          <div id="raceResultsList"></div>
+          <div class="row act"><button id="btnRaceAgain" class="btn-full">New race</button></div>
+          <div class="row act"><button id="btnRaceDone" class="btn-full secondary">Back to practice</button></div>
+        </div>
+      </div>
+      <div id="raceOverlay" style="display:none"><div id="raceCountNum">3</div></div>
       <div id="lapList" class="lap-list">
         <!-- Lap entries grouped by car name will be injected here -->
       </div>
-      <div class="row act">
+      <div class="row act" id="lapClearRow">
         <button id="btnLapClear" class="btn-full">Clear All Laps</button>
       </div>
       <div id="lapMsg" class="msg"></div>

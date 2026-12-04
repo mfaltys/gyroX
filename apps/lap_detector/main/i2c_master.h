@@ -22,6 +22,7 @@ extern "C" {
 #define LAP_I2C_CMD_HEARTBEAT    0x03
 #define LAP_I2C_CMD_OTA_START    0x04
 #define LAP_I2C_CMD_OTA_DONE     0x05
+#define LAP_I2C_CMD_PRESENCE     0x06
 #define LAP_I2C_CMD_ERROR        0xFF
 
 /* Settings register the master READS from the slave (base station):
@@ -60,6 +61,11 @@ esp_err_t i2c_master_send_heartbeat(const char *version, uint8_t ota_state);
  * offset 0), or report the pull's outcome when it finishes/fails. */
 esp_err_t i2c_master_ota_start(void);
 esp_err_t i2c_master_ota_done(uint8_t status);
+
+/* Race staging: report one currently-visible car (mac + rssi + name).
+ * Sent on a 2 s cadence per visible car; the base builds the race
+ * field from these during arming. */
+esp_err_t i2c_master_send_presence(const uint8_t *mac, const char *name, int8_t rssi);
 
 /* Send LAP_CLEAR to reset all lap data on ESP32 #2. */
 esp_err_t i2c_master_send_clear(void);

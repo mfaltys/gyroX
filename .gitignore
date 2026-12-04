@@ -6,6 +6,7 @@ build_cmd.bat
 .vscode
 build/
 build.bat
+build_rel/
 AGENTS.md
 CLAUDE.md
 BLE_IMPLEMENTATION.md
