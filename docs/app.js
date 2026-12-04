@@ -2473,6 +2473,13 @@ const RACE_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', '
 
 function raceEsc(t) { return String(t == null ? '' : t).replace(/[^A-Za-z0-9 ._-]/g, ''); }
 function raceFmtSec(ms) { return (ms / 1000).toFixed(2) + 's'; }
+function raceFmtTotal(ms) {
+  if (!ms) return '';
+  const s = ms / 1000;
+  if (s < 60) return s.toFixed(2) + 's';
+  const m = Math.floor(s / 60);
+  return m + ':' + (s - m * 60).toFixed(2).padStart(5, '0');
+}
 
 /* Finish tone - a short, clean blip (camera-timer style), loud enough
  * to notice. Several finishers in one update ring back-to-back. */
@@ -2574,7 +2581,7 @@ function raceRenderBoard() {
   raceState.racers.forEach((r, i) => {
     const div = document.createElement('div');
     div.className = 'race-card' + (i === 0 ? ' lead' : '');
-    const lapTxt = 'lap ' + r.l + '/' + raceState.goal;
+    const lapTxt = r.fin ? (raceFmtTotal(r.tm) || 'finished') : 'lap ' + r.l + '/' + raceState.goal;
     let gapTxt = '';
     if (!r.fin) {
       if (r.dn > 0) gapTxt = '+' + r.dn + ' lap' + (r.dn > 1 ? 's' : '');
@@ -2597,7 +2604,8 @@ function raceRenderResults() {
     div.className = 'race-card' + (i === 0 ? ' lead' : '');
     div.innerHTML = '<div class="race-place">' + (i + 1) + '</div>' +
       '<div class="race-name">' + raceEsc(r.n) + '</div>' +
-      '<div class="race-stat">' + r.l + ' laps<br>best ' + raceFmtSec(r.best) + '</div>';
+      '<div class="race-stat">' + (r.fin ? raceFmtTotal(r.tm) : 'DNF after ' + r.l) + '<br>' +
+      r.l + ' laps · best ' + raceFmtSec(r.best) + '</div>';
     list.appendChild(div);
   });
 }

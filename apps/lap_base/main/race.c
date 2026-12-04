@@ -297,6 +297,8 @@ void race_on_lap(const uint8_t *mac, const char *name, uint32_t lap_ms)
     if (r->laps < LAP_RACE_LAPS_MAX) r->laps++;
     int idx = r->laps;
     if (idx <= LAP_RACE_LAPS_MAX) r->cross[idx] = now;
+    /* Lap 1 is measured from GO - reaction and launch are part of the
+     * race. Later laps are crossing-to-crossing. */
     uint32_t lap_time = (idx == 1) ? (now - s_go_ms) : lap_ms;
     r->last_ms = lap_time;
     if (r->best_ms == 0 || (lap_time && lap_time < r->best_ms)) r->best_ms = lap_time;
