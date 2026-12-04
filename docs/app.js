@@ -126,17 +126,15 @@ function updateCards() {
   if (tray) tray.style.display = (connected || lapConnected) ? '' : 'none';
 }
 
-/* Dev view: browse both product pages with no device attached. The flag
- * persists across visits - this is a development affordance, not a user
- * path. Dev mode also unlocks the tab bar while disconnected. */
+/* Dev view: browse both product pages with no device attached - a
+ * development affordance hidden behind a 5-tap easter egg on the
+ * Needs-Web-Bluetooth hint. Session-scoped; also unlocks the tab bar
+ * while disconnected. */
+let devViewOn = false;
 function applyDevMode() {
-  let dev = false;
-  try { dev = localStorage.getItem('gyrox_dev') === '1'; } catch (_) {}
-  document.body.classList.toggle('dev', dev);
+  document.body.classList.toggle('dev', devViewOn);
   const nav = el('devNav');
-  if (nav) nav.style.display = dev ? '' : 'none';
-  const link = el('devLink');
-  if (link) link.textContent = dev ? 'dev view: on' : 'dev view';
+  if (nav) nav.style.display = devViewOn ? '' : 'none';
 }
 
 /* -------- Command transport (JSON over CONFIG characteristic) ----- */
@@ -2293,12 +2291,16 @@ el('cardGyro').addEventListener('click', () => { if (connected) go('gyro'); else
 el('cardLap').addEventListener('click', () => { if (lapConnected) go('lap'); else connectAny(); });
 el('btnConnectAny').addEventListener('click', connectAny);
 el('btnHome').addEventListener('click', () => go('landing'));
-el('devLink').addEventListener('click', (e) => {
-  e.preventDefault();
-  let dev = false;
-  try { dev = localStorage.getItem('gyrox_dev') === '1'; } catch (_) {}
-  try { localStorage.setItem('gyrox_dev', dev ? '0' : '1'); } catch (_) {}
+let devTaps = 0, devTapTimer = null;
+el('btHint').addEventListener('click', () => {
+  devTaps++;
+  clearTimeout(devTapTimer);
+  devTapTimer = setTimeout(() => { devTaps = 0; }, 3000);
+  if (devTaps < 5) return;
+  devTaps = 0;
+  devViewOn = !devViewOn;
   applyDevMode();
+  log('Dev view ' + (devViewOn ? 'revealed' : 'hidden again'));
 });
 applyDevMode();
 
