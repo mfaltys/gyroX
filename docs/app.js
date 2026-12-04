@@ -2474,19 +2474,23 @@ const RACE_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', '
 function raceEsc(t) { return String(t == null ? '' : t).replace(/[^A-Za-z0-9 ._-]/g, ''); }
 function raceFmtSec(ms) { return (ms / 1000).toFixed(2) + 's'; }
 
-/* Short tick for a crossing - distinct from the countdown beeps. */
-function raceDing() {
+/* Finish tone - a short, clean blip (camera-timer style), loud enough
+ * to notice. Several finishers in one update ring back-to-back. */
+let raceFanfareAt = 0;
+function raceFanfare() {
   try {
     raceAudioCtx = raceAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const t0 = raceAudioCtx.currentTime;
+    if (raceAudioCtx.state === 'suspended') raceAudioCtx.resume();
+    const start = Math.max(raceAudioCtx.currentTime, raceFanfareAt);
+    raceFanfareAt = start + 0.18;
     const o = raceAudioCtx.createOscillator(), g = raceAudioCtx.createGain();
     o.type = 'sine';
-    o.frequency.value = 1760;
-    g.gain.setValueAtTime(0.001, t0);
-    g.gain.exponentialRampToValueAtTime(0.15, t0 + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.09);
+    o.frequency.value = 1200;
+    g.gain.setValueAtTime(0.001, start);
+    g.gain.exponentialRampToValueAtTime(0.65, start + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.001, start + 0.13);
     o.connect(g); g.connect(raceAudioCtx.destination);
-    o.start(t0); o.stop(t0 + 0.1);
+    o.start(start); o.stop(start + 0.15);
   } catch (_) {}
 }
 
@@ -2537,20 +2541,20 @@ function raceHandleMsg(o) {
     if (el('mAutoSpeak').checked) speakLap(o.n, o.lap, o.ms);
   }
   else if (k === 'firstfinish') {
-    raceDing();
+    raceFanfare();
   }
   else if (k === 'standings') {
     raceState.state = o.st; raceState.goal = o.goal; raceState.racers = o.rs || [];
     raceApplyState(); raceRenderBoard();
-    /* Finish-line dings + place callouts for NEW finishers: the first
-     * got the gun beep, the rest get the ding; their places are spoken
-     * with their own lap events. */
+    /* Finish fanfares + place callouts for NEW finishers: the first
+     * rings the fanfare on its own firstfinish event, the rest ring
+     * theirs here; their places are spoken with their own lap events. */
     let finCount = 0;
     for (const r of raceState.racers) {
       if (!r.fin) continue;
       finCount++;
       if (racePrevFin[r.n]) continue;
-      if (finCount > 1) raceDing();
+      if (finCount > 1) raceFanfare();
       racePendingPlaces.push({ m: r.m, n: r.n, place: finCount });
       racePrevFin[r.n] = 1;
     }
