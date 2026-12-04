@@ -141,6 +141,7 @@ function applyDevMode() {
 /* Promise registered BEFORE the write so a fast response is never
  * missed. Responses arrive as notifications on 0xA102. */
 let cmdChain = Promise.resolve();   /* serializes commands - see sendCommand */
+let cmdTimeouts = 0;   /* consecutive timeouts - zombie-link detector */
 function sendCommand(cmd, timeoutMs) {
   if (!connected) return Promise.reject(new Error('Not connected'));
   /* Serialize every command: replies can now span several notifications
@@ -152,6 +153,7 @@ function sendCommand(cmd, timeoutMs) {
     const tmo = timeoutMs || 5000;
     notifyBuf = '';   // start clean - a lost fragment must not poison this response
     notifyResolve = (text) => {
+      cmdTimeouts = 0;
       try { resolve(JSON.parse(text)); }
       catch (e) { reject(new Error('Bad JSON from device')); }
     };
@@ -162,7 +164,20 @@ function sendCommand(cmd, timeoutMs) {
     const p = chrCfg.writeValueWithoutResponse(new TextEncoder().encode(JSON.stringify(cmd)));
     p.catch(e => { notifyResolve = null; reject(e); });
     setTimeout(() => {
-      if (notifyResolve) { notifyResolve = null; reject(new Error('Device did not respond (timeout)')); }
+      if (notifyResolve) {
+        notifyResolve = null;
+        cmdTimeouts++;
+        /* Two straight timeouts while Chrome still claims the link is up:
+         * the connection has gone zombie (the OS dropped it without
+         * telling the page - writes land in the void, notifications never
+         * come). Force the disconnect so onDisconnected fires and the
+         * auto-reconnect takes over - no page refresh needed. */
+        if (cmdTimeouts >= 2 && device && device.gatt.connected) {
+          log('Link looks dead - forcing reconnect…', 'err');
+          try { device.gatt.disconnect(); } catch (_) {}
+        }
+        reject(new Error('Device did not respond (timeout)'));
+      }
     }, tmo);
   });
   const out = cmdChain.then(run, run);
@@ -1395,17 +1410,41 @@ el('lOtaVerLabel').addEventListener('click', () => {
   lapUpdateOtaStatus();
 });
 
+let gyroReconnectTimer = null;
 function onDisconnected() {
   if (!connected) return;   // dropped during setup - the retry loop recovers
   log('Device disconnected', 'err');
   if (otaBusy) { el('otaMsg').textContent = 'Connection lost - device rebooting.'; otaBusy = false; }
   cmdChain = Promise.resolve();   // drop any queued commands from the dead link
-  device = null; server = null;
+  server = null;
+  const dev = device;
   setConnectedUI(false);
+  /* Auto-reconnect (mirrors the lap page): the OS can drop the link on its
+   * own - range, phone power management, a stalled GATT op - and Chrome
+   * often surfaces it late or never. The requestDevice handle stays valid,
+   * so rejoining needs no new picker round-trip. */
+  if (dev) scheduleGyroReconnect(dev);
+}
+
+function scheduleGyroReconnect(dev) {
+  if (!device || device !== dev || gyroReconnectTimer) return;
+  setStatus('Link lost - auto-reconnecting…');
+  gyroReconnectTimer = setTimeout(async () => {
+    gyroReconnectTimer = null;
+    if (connected || !device || device !== dev) return;
+    try {
+      await openConnection();
+      log('Reconnected', 'ok');
+    } catch (e) {
+      log('Reconnect failed: ' + e.message + ' - retrying…', 'err');
+      scheduleGyroReconnect(dev);
+    }
+  }, 3000);
 }
 
 function disconnect() {
   connGen++;          // cancel any in-flight (re)connect attempts
+  if (gyroReconnectTimer) { clearTimeout(gyroReconnectTimer); gyroReconnectTimer = null; }
   cmdChain = Promise.resolve();   // drop any queued commands from the dead link
   setConnectedUI(false);   // mark down first so the disconnect event is a no-op
   if (device && device.gatt.connected) device.gatt.disconnect();
@@ -1448,6 +1487,8 @@ function applyCfg(c) {
   renderZones();
   el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
   el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
+  el('mBrakeG').value = (c.light_brake_g === undefined ? 30 : c.light_brake_g);
+  el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
   el('fDevName').value = c.device_name || '';
 }
 
@@ -1508,6 +1549,8 @@ function collectCfg() {
     gyro_boot_off: el('mBootOff').checked ? 1 : 0,
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
+    light_brake_g: Number(el('mBrakeG').value),
+    light_brk_g: Number(el('mBrakeG').value),   /* NVS-key alias - see below */
     device_name: el('fDevName').value.trim(),
   };
   /* The zone list only rides set_config after it was loaded from the
@@ -1659,7 +1702,15 @@ el('mBootOff').addEventListener('change', () => { if (connected) saveCfg(); });
 let zones = [];
 let zonesLoaded = false;   /* gates set_config: never send a zone list the page didn't load */
 const ZONE_ROLES = [[0, 'Static'], [1, 'Brake lights'], [2, 'Flash brake'], [3, 'F1 light']];
-function pushZ() { if (connected) saveCfg(); }
+/* Section edits come in bursts (a color spree) and every save is a full
+ * NVS flash write on the device - debounce so a spree costs one
+ * set_config, not one per release. */
+let pushZTimer = null;
+function pushZ() {
+  if (!connected) return;
+  clearTimeout(pushZTimer);
+  pushZTimer = setTimeout(saveCfg, 600);
+}
 function renderZones() {
   const list = el('zoneList');
   list.innerHTML = '';
@@ -1794,6 +1845,26 @@ el('btnBrakeTest').addEventListener('click', async () => {
     log('Brake test - tail zone lit for 2 s', 'ok');
   } catch (e) {
     log('Test failed: ' + e.message, 'err');
+  }
+});
+/* Brake sensitivity applies the moment the slider is released - the device
+ * clamps, saves to NVS and the detector picks it up on the next sample. */
+el('mBrakeG').addEventListener('input', () => {
+  el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
+});
+el('mBrakeG').addEventListener('change', async () => {
+  if (!connected) return;
+  const v = Number(el('mBrakeG').value);
+  try {
+    /* Both names: get_config returns "light_brake_g", but set_config reads
+     * the NVS key "light_brk_g" on current firmware - send both so it works
+     * on firmware either way (the setter accepts the friendly name going
+     * forward). */
+    const r = await sendCommand({ cmd: 'set_config', light_brake_g: v, light_brk_g: v });
+    if (!r.ok) throw new Error(r.error || 'save failed');
+    log('Brake sensitivity set to ' + (v / 100).toFixed(2) + ' g (saved)', 'ok');
+  } catch (e) {
+    log('Brake sensitivity save failed: ' + e.message, 'err');
   }
 });
 

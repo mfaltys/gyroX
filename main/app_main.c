@@ -154,6 +154,9 @@ void app_main(void)
     esp_ota_mark_app_valid_cancel_rollback();
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        /* Flush throttled config commits - a burst of UI changes collapses
+         * to at most one NVS flash write per interval (see config.c). */
+        config_save_pending_service();
+        vTaskDelay(pdMS_TO_TICKS(50));
     }
 }

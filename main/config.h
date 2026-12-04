@@ -106,7 +106,7 @@ typedef struct {
 } light_zone_t;
 
 #define DEF_LIGHT_BRAKE_AXIS  0        /* 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z */
-#define DEF_LIGHT_BRAKE_G     35       /* trigger, g x100      */
+#define DEF_LIGHT_BRAKE_G     30       /* trigger, g x100      */
 #define DEF_LIGHT_BRAKE_ON    1        /* brake feature 0/1    */
 
 /* ------------------------ Port (XTRA CH) ------------------------ */
@@ -226,7 +226,10 @@ extern gyrox_config_t s_cfg;
 
 /* config.c */
 esp_err_t config_load(void);     /* load from NVS, write defaults on first boot */
-esp_err_t config_save(void);     /* persist current s_cfg to NVS */
+esp_err_t config_save(void);     /* persist current s_cfg to NVS (rate-limited:
+                                  * rapid calls defer to config_save_pending_service) */
+void config_save_pending_service(void);  /* flush a deferred save - main loop */
+bool config_take_sensor_dirty(void);     /* sensor register key changed? clears flag */
 esp_err_t config_set_from_json(cJSON *root);   /* apply + save fields from web UI */
 void config_apply_defaults(void);
 

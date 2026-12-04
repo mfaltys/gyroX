@@ -326,7 +326,9 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 esp_err_t err = config_set_from_json(root);
                 cJSON_Delete(root);
                 if (err == ESP_OK) {
-                    gyro_apply_sensor_config();
+                    if (config_take_sensor_dirty()) {
+                        gyro_apply_sensor_config();
+                    }
                     if (port_apply() != ESP_OK) {
                         /* Rejected pin/mode: revert so NVS matches the port
                          * that is still running, and say why. */

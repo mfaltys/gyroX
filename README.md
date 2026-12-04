@@ -173,7 +173,7 @@ a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 | leds_bright | LED rail brightness, % (legacy - migrates into the zone list) | 100 |
 | light_zones | Ordered zone list (blob): role 0 static / 1 brake / 2 flash-brake / 3 F1 light, count, color, brightness % - wire order = list order | one static zone, 3 LEDs |
 | light_brake_axis | Brake detector forward axis: 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z | 0 |
-| light_brake_g | Brake trigger threshold, g x100 | 35 |
+| light_brake_g | Brake trigger threshold, g x100 (max 100) | 30 |
 | light_brake_on | Brake lights feature | 1 |
 | xtra_mode | Port function: 0 off, 1 lights, 2 gps | 1 (lights) |
 | xtra_pin | Port GPIO (dev-only setting, frozen at production) | 21 |

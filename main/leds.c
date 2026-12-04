@@ -11,6 +11,8 @@
 #include <esp_log.h>
 #include <esp_err.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <driver/rmt_tx.h>
 #include <driver/gpio.h>
 
@@ -31,6 +33,13 @@ static rmt_channel_handle_t s_chan = NULL;
 static rmt_encoder_handle_t s_copy_enc = NULL;
 static gpio_num_t s_pin = GPIO_NUM_NC;
 
+/* One-writer-at-a-time for the RMT channel: leds_service() runs at 100 Hz
+ * from the mixing task while config changes push from the BLE/HTTP tasks.
+ * Concurrent rmt_transmit + rmt_tx_wait_all_done(-1) on the same channel is
+ * what wedged the BLE host task mid-ATT-write (page frozen, rail stuck on
+ * the last frame). Everything that touches the channel takes this. */
+static SemaphoreHandle_t s_mux = NULL;
+
 /* One continuous frame: N * 24 data bits (GRB, MSB first) + one long latch.
  * The RMT driver streams payloads larger than the channel's 48-symbol memory
  * block, so the whole rail goes out as a single unbroken WS2812 frame. That
@@ -50,6 +59,8 @@ static bool s_last_valid = false;
 /* Brake state */
 static bool s_brake = false;         /* latched "braking" flag             */
 static float s_filt_fwd = 0.0f;      /* EMA of the configured forward axis */
+static int s_static_axis = -1;       /* forward axis the baseline is for   */
+static bool s_static_valid = false;  /* baseline captured since boot/axis  */
 static float s_static_fwd = 0.0f;    /* quasi-static gravity projection    */
 static int64_t s_trig_since_us = 0;  /* below-threshold started at         */
 static int64_t s_rel_since_us = 0;   /* above-release started at           */
@@ -108,7 +119,13 @@ static esp_err_t push_frame(int n)
     size_t len = (size_t)(n * 24 + 1) * sizeof(rmt_symbol_word_t);
     esp_err_t err = rmt_transmit(s_chan, s_copy_enc, s_frame, len, &tx);
     if (err == ESP_OK) {
-        err = rmt_tx_wait_all_done(s_chan, -1);
+        /* Bounded wait - this runs in the BLE/HTTP tasks too, and a wedged
+         * transmit must never hang the caller. On a timeout or error the
+         * strip may be mid-frame: force a re-push on the next pass. */
+        err = rmt_tx_wait_all_done(s_chan, 50);
+        if (err != ESP_OK) {
+            s_last_valid = false;
+        }
     }
     return err;
 }
@@ -118,6 +135,10 @@ void leds_init(gpio_num_t pin)
     if (s_chan) {
         return;
     }
+    if (!s_mux) {
+        s_mux = xSemaphoreCreateMutex();
+    }
+    xSemaphoreTake(s_mux, portMAX_DELAY);
     s_pin = pin;
     rmt_tx_channel_config_t tx_cfg = {
         .gpio_num = pin,
@@ -129,6 +150,7 @@ void leds_init(gpio_num_t pin)
     if (rmt_new_tx_channel(&tx_cfg, &s_chan) != ESP_OK) {
         ESP_LOGE(TAG, "RMT tx channel alloc failed - LED rail disabled");
         s_chan = NULL;
+        xSemaphoreGive(s_mux);
         return;
     }
 
@@ -141,8 +163,10 @@ void leds_init(gpio_num_t pin)
         ESP_LOGE(TAG, "LED rail init failed (%s) - disabled", esp_err_to_name(err));
         rmt_del_channel(s_chan);
         s_chan = NULL;
+        xSemaphoreGive(s_mux);
         return;
     }
+    xSemaphoreGive(s_mux);
 
     s_last_valid = false;
     leds_service();
@@ -163,10 +187,11 @@ static void scale_color(uint8_t *out, uint32_t color, int pct)
  * power/color/brightness config and the runtime brake state. The frame is
  * pushed only when the composed image differs from the last one sent - at
  * rest (no config change, no brake event) there is zero RMT traffic. */
-void leds_service(void)
+/* Compose the zone image and push it - called with s_mux held. */
+static void leds_compose_and_push(void)
 {
     if (!s_chan) {
-        return;
+        return;   /* the channel can vanish (port switch) while we waited */
     }
 
     int n_zones = s_cfg.light_zone_n;
@@ -268,10 +293,18 @@ void leds_service(void)
     s_last_valid = true;
 }
 
-void leds_apply(void)
+void leds_service(void)
 {
-    s_last_valid = false;   /* force the next service pass to re-push */
-    leds_service();
+    if (!s_chan) {
+        return;
+    }
+    if (!s_mux) {          /* boot path before leds_init creates the mutex */
+        leds_compose_and_push();
+        return;
+    }
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    leds_compose_and_push();
+    xSemaphoreGive(s_mux);
 }
 
 /* Brake detector: fed at 100 Hz with the IMU axes in g. The configured
@@ -358,13 +391,25 @@ void leds_feed_accel(float ax, float ay, float az)
     /* Track the standing gravity projection on the forward axis. While the
      * total accel magnitude stays within 0.08 g of 1 g the car is not
      * accelerating, so whatever the axis reads is gravity (nose-down rake,
-     * slopes) - not braking. The estimate freezes while dynamic, keeping
-     * real decel intact; at a stop it re-converges and the brake signal
-     * decays to zero, so the light can't latch after the event ends. */
-    if (dev <= 0.08f) {
-        s_static_fwd += (fwd - s_static_fwd) * BRAKE_STATIC_ALPHA;
+     * slopes, mounting tilt) - not braking. The estimate freezes while
+     * dynamic, keeping real decel intact; at a stop it re-converges and
+     * the brake signal decays to zero, so the light can't latch after the
+     * event ends. The first still sample snaps instead of ramps so a car
+     * parked past the threshold never blips brake at power-on, and the
+     * baseline re-learns if the axis is reconfigured. */
+    if (sel != s_static_axis) {
+        s_static_axis = sel;
+        s_static_valid = false;
     }
-    float dyn = s_filt_fwd - s_static_fwd;
+    if (dev <= 0.08f) {
+        if (!s_static_valid) {
+            s_static_fwd = fwd;
+            s_static_valid = true;
+        } else {
+            s_static_fwd += (fwd - s_static_fwd) * BRAKE_STATIC_ALPHA;
+        }
+    }
+    float dyn = s_filt_fwd - (s_static_valid ? s_static_fwd : 0.0f);
 
     /* Trigger at -threshold (config in g x100); release at 40% of that
      * depth so slow roll-offs don't chatter the lights. */
@@ -455,6 +500,10 @@ void leds_deinit(void)
     if (!s_chan) {
         return;
     }
+    if (!s_mux) {
+        s_mux = xSemaphoreCreateMutex();
+    }
+    xSemaphoreTake(s_mux, portMAX_DELAY);
     rmt_disable(s_chan);
     if (s_copy_enc) {
         rmt_del_encoder(s_copy_enc);
@@ -462,6 +511,7 @@ void leds_deinit(void)
     }
     rmt_del_channel(s_chan);
     s_chan = NULL;
+    xSemaphoreGive(s_mux);
     /* Hand the pad back as a plain input so the port layer can park it or
      * hand it to the next driver cleanly. */
     gpio_reset_pin(s_pin);

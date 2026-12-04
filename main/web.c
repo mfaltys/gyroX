@@ -468,7 +468,9 @@ static esp_err_t config_post_handler(httpd_req_t *req)
         return json_err(req, "Failed to save config");
     }
     /* Apply settings that take effect live (no reboot needed) */
-    gyro_apply_sensor_config();
+    if (config_take_sensor_dirty()) {
+        gyro_apply_sensor_config();
+    }
     if (port_apply() != ESP_OK) {
         /* Rejected pin/mode combination: revert so NVS matches the port
          * that is still running, and tell the user why. */

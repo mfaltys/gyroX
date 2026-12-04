@@ -183,6 +183,11 @@
         </div>
         <div class="sep">Setup</div>
         <div class="row">
+          <label>Brake sensitivity</label>
+          <input type="range" id="mBrakeG" min="10" max="100" step="5" title="Trigger depth - slide left so lighter braking lights the brakes (lower g = more sensitive)">
+          <span id="vBrakeG" class="vnum">0.30</span><span class="vunit">g</span>
+        </div>
+        <div class="row">
           <button id="btnLightCal" class="btn-ghost" title="Push the car forward ~1 m, then let it stop - sets the 'forward' axis for the brake lights">Calibrate forward</button>
           <button id="btnBrakeTest" class="btn-ghost" title="Lights the brake-light sections for 2 s">Test brakes</button>
         </div>

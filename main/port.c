@@ -168,11 +168,11 @@ esp_err_t port_apply(void)
     int32_t want_pin = s_cfg.xtra_pin;
 
     if (want == s_mode && want_pin == s_pin) {
-        /* Nothing to switch - but a Lights-mode color/brightness change
-         * still needs to reach the rail. */
-        if (want == PORT_LIGHTS) {
-            leds_apply();
-        }
+        /* Nothing to switch. A Lights-mode color/brightness change reaches
+         * the rail through the mixing task's 100 Hz leds_service() within
+         * one control tick - deliberately NOT pushed from here: this runs
+         * in the BLE/HTTP task, and touching the RMT channel from there is
+         * what wedged the host task mid-ATT-write. */
         return ESP_OK;
     }
 

@@ -7,14 +7,40 @@
 #include <esp_log.h>
 #include <cJSON.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <esp_timer.h>
+
 static const char *TAG = "CONFIG";
 
 gyrox_config_t s_cfg = {0};
 
 static bool s_nvs_ready = false;
 
+/* NVS commit throttle: a full config save is a burst of flash writes (and
+ * occasionally a sector erase/compaction) which disables the flash cache
+ * and stalls the CPU. Done from the BLE host or HTTPD task, that stall
+ * lands mid-ATT-transaction or mid-request and is what drops the link when
+ * a UI bursts color / brightness changes. So actual commits are
+ * rate-limited: config_save() marks a pending flush when called too soon
+ * after the previous write, and config_save_pending_service() (called from
+ * the app_main loop) performs the write once the interval has passed - a
+ * burst of N changes collapses to at most one flash write per interval. */
+#define CONFIG_SAVE_MIN_INTERVAL_MS 1000
+static SemaphoreHandle_t s_save_mux = NULL;
+static int64_t s_last_save_us = 0;    /* last actual flash commit      */
+static bool s_save_pending = false;   /* a throttled save awaits flush */
+
+/* Sensor-affecting keys (DLPF / gyro range) rewrite MPU registers on
+ * apply - tracked so the BLE/HTTP handlers only do the I2C traffic when
+ * one of them actually changed (a color change does not need it). */
+static bool s_sensor_dirty = false;
+
 esp_err_t config_load(void)
 {
+    if (!s_save_mux) {
+        s_save_mux = xSemaphoreCreateMutex();
+    }
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_LOGW(TAG, "NVS needs erase, reformatting");
@@ -219,11 +245,9 @@ esp_err_t config_load(void)
     return ESP_OK;
 }
 
-esp_err_t config_save(void)
+/* The actual flash write - called with s_save_mux held. */
+static esp_err_t config_write_nvs(void)
 {
-    if (!s_nvs_ready) {
-        return ESP_ERR_INVALID_STATE;
-    }
     nvs_handle_t handle;
     esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
     if (ret != ESP_OK) {
@@ -272,6 +296,84 @@ esp_err_t config_save(void)
     return ret;
 }
 
+/* Lock the config. Bounded so a wedged NVS write can never hang a caller
+ * forever - the error propagates to the UI instead of a silent freeze. */
+static bool config_lock(uint32_t timeout_ms)
+{
+    if (!s_save_mux) {
+        return true;   /* boot path before the throttle exists */
+    }
+    return xSemaphoreTake(s_save_mux, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
+static void config_unlock(void)
+{
+    if (s_save_mux) {
+        xSemaphoreGive(s_save_mux);
+    }
+}
+
+/* Commit-or-defer - called with the lock held. */
+static esp_err_t config_commit_locked(void)
+{
+    int64_t now = esp_timer_get_time();
+    if (s_last_save_us != 0 &&
+        now - s_last_save_us < (int64_t)CONFIG_SAVE_MIN_INTERVAL_MS * 1000LL) {
+        s_save_pending = true;   /* the app_main loop flushes this */
+        return ESP_OK;
+    }
+    s_last_save_us = now;
+    s_save_pending = false;
+    return config_write_nvs();
+}
+
+/* Rate-limited entry point: everything that wants durability calls this.
+ * If the last actual flash commit was too recent, the change is already
+ * live in RAM and the write is deferred - config_save_pending_service()
+ * flushes it from the app_main loop once the interval has passed, so a
+ * burst of UI changes collapses to at most one flash write per interval. */
+esp_err_t config_save(void)
+{
+    if (!s_nvs_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!config_lock(2000)) {
+        ESP_LOGE(TAG, "config_save: config lock blocked >2 s - wedged NVS write?");
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t ret = config_commit_locked();
+    config_unlock();
+    return ret;
+}
+
+/* Flush a deferred commit once the interval has passed. The RAM config is
+ * already live when a write is deferred, so this only closes the
+ * durability gap (a power loss before the flush drops the last change). */
+void config_save_pending_service(void)
+{
+    if (!s_nvs_ready || !s_save_pending) {
+        return;
+    }
+    if (!config_lock(2000)) {
+        ESP_LOGE(TAG, "config flush: lock blocked >2 s - wedged NVS write?");
+        return;   /* retried on the next 50 ms pass */
+    }
+    if (s_save_pending) {
+        (void)config_commit_locked();
+    }
+    config_unlock();
+}
+
+/* Returns and clears the "a sensor register setting changed" flag so the
+ * BLE/HTTP handlers only push I2C config to the MPU when one actually
+ * did - a color change does not need it. */
+bool config_take_sensor_dirty(void)
+{
+    bool dirty = s_sensor_dirty;
+    s_sensor_dirty = false;
+    return dirty;
+}
+
 
 void config_apply_defaults(void)
 {
@@ -315,9 +417,18 @@ esp_err_t config_set_from_json(cJSON *root)
     if (!root || !cJSON_IsObject(root)) {
         return ESP_ERR_INVALID_ARG;
     }
+    /* Hold the config lock across mutation + commit: the deferred-flush
+     * task writes NVS from the app_main loop, and it must never snapshot
+     * s_cfg half-way through a zone-list memcpy from this task. Bounded so
+     * a wedged write surfaces as an error, not a silent hang. */
+    if (!config_lock(2000)) {
+        ESP_LOGE(TAG, "config set: lock blocked >2 s - wedged NVS write?");
+        return ESP_ERR_TIMEOUT;
+    }
 
     cJSON *item;
     bool changed = false;
+    esp_err_t ret = ESP_OK;
 
 #define UPDATE_I32(key, field, minv, maxv)                                              \
     do {                                                                                \
@@ -408,7 +519,13 @@ esp_err_t config_set_from_json(cJSON *root)
     UPDATE_I32(CFG_XTRA_PIN, xtra_pin, 0, 45);
     UPDATE_I32(CFG_GPS_UNITS, gps_units, 0, 1);
     UPDATE_I32(CFG_LIGHT_BRAKE_AXIS, light_brake_axis, 0, 5);
-    UPDATE_I32(CFG_LIGHT_BRAKE_G, light_brake_g, 10, 200);
+    UPDATE_I32(CFG_LIGHT_BRAKE_G, light_brake_g, 10, 100);
+    /* Friendly-name aliases: the JSON/API fields are "light_brake_axis" /
+     * "light_brake_g" (what get_config returns and both web pages send),
+     * while CFG_LIGHT_BRAKE_* are the NVS keys - the same split as
+     * device_name vs dev_name below. */
+    UPDATE_I32("light_brake_axis", light_brake_axis, 0, 5);
+    UPDATE_I32("light_brake_g", light_brake_g, 10, 100);
 
 #undef UPDATE_I32
 
@@ -423,14 +540,14 @@ esp_err_t config_set_from_json(cJSON *root)
     if (item && cJSON_IsNumber(item)) {
         int32_t val = (int32_t)item->valueint;
         if (val == 5 || val == 10 || val == 21 || val == 44) {
-            if (s_cfg.gyro_dlpf != val) { s_cfg.gyro_dlpf = val; changed = true; }
+            if (s_cfg.gyro_dlpf != val) { s_cfg.gyro_dlpf = val; changed = true; s_sensor_dirty = true; }
         }
     }
     item = cJSON_GetObjectItem(root, CFG_GYRO_FS);
     if (item && cJSON_IsNumber(item)) {
         int32_t val = (int32_t)item->valueint;
         if (val == 250 || val == 500 || val == 1000 || val == 2000) {
-            if (s_cfg.gyro_fs != val) { s_cfg.gyro_fs = val; changed = true; }
+            if (s_cfg.gyro_fs != val) { s_cfg.gyro_fs = val; changed = true; s_sensor_dirty = true; }
         }
     }
     item = cJSON_GetObjectItem(root, CFG_GYRO_BOOT_OFF);
@@ -473,7 +590,8 @@ esp_err_t config_set_from_json(cJSON *root)
     }
 
     if (changed) {
-        return config_save();
+        ret = config_commit_locked();
     }
-    return ESP_OK;
+    config_unlock();
+    return ret;
 }

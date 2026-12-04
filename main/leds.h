@@ -26,7 +26,6 @@
  * checks, master power notwithstanding. */
 
 void leds_init(gpio_num_t pin);
-void leds_apply(void);       /* recompute + push now (config changed) */
 void leds_service(void);     /* per-tick composer (100 Hz loop) */
 void leds_feed_accel(float ax, float ay, float az);  /* 100 Hz IMU axes, g */
 void leds_test_brake(uint32_t duration_ms);  /* force brake lights (ms) */

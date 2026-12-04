@@ -125,6 +125,11 @@
         </div>
         <div class="sep">Setup</div>
         <div class="row">
+          <label>Brake sensitivity</label>
+          <input type="range" id="mBrakeG" min="10" max="100" step="5" title="Trigger depth - slide left so lighter braking lights the brakes (lower g = more sensitive)">
+          <span id="vBrakeG" class="vnum">0.30</span><span class="vunit">g</span>
+        </div>
+        <div class="row">
           <button id="btnLightCal" class="btn-ghost" title="Push the car forward ~1 m, then let it stop - sets the 'forward' axis for the brake lights">Calibrate forward</button>
           <button id="btnBrakeTest" class="btn-ghost" title="Lights the brake-light sections for 2 s">Test brakes</button>
         </div>
@@ -305,6 +310,8 @@ function applyCfg(c){
   el('mGpsUnits').value = String(c.gps_units === undefined ? 1 : c.gps_units);
   el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
   curPortPin = c.xtra_pin === undefined ? null : c.xtra_pin;
+  el('mBrakeG').value = (c.light_brake_g === undefined ? 30 : c.light_brake_g);
+  el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
   applyPortMode();
 }
 function saveCfg(){
@@ -323,6 +330,8 @@ function saveCfg(){
     gyro_boot_off: el('mBootOff').checked ? 1 : 0,
     profile: Number(el('mProfile').value),
     leds_on: el('mLedsOn').checked ? 1 : 0,
+    light_brake_g: Number(el('mBrakeG').value),
+    light_brk_g: Number(el('mBrakeG').value),   /* NVS-key alias - see below */
     ...(zonesLoaded ? { light_zones: zones.map(z => ({ role: z.role, count: z.count, color: z.color, bright: z.bright, brake_bright: z.brake_bright })) } : {}),
     device_name: el('mDevName').value,
   };
@@ -623,19 +632,26 @@ function renderZones() {
       const isBrake = zones[i].role === 1;
       brk.style.display = isBrake ? '' : 'none';
       bpct.style.display = isBrake ? '' : 'none';
-      saveCfg();
+      queueSave();
     });
-    count.addEventListener('change', () => { zones[i].count = Math.max(0, Number(count.value) || 0); saveCfg(); });
+    count.addEventListener('change', () => { zones[i].count = Math.max(0, Number(count.value) || 0); queueSave(); });
     color.addEventListener('input', () => { zones[i].color = parseInt(color.value.slice(1), 16); });
-    color.addEventListener('change', () => { zones[i].color = parseInt(color.value.slice(1), 16); saveCfg(); });
+    color.addEventListener('change', () => { zones[i].color = parseInt(color.value.slice(1), 16); queueSave(); });
     bright.addEventListener('input', () => { zones[i].bright = Number(bright.value); pct.textContent = bright.value + '%'; });
-    bright.addEventListener('change', () => { zones[i].bright = Number(bright.value); saveCfg(); });
+    bright.addEventListener('change', () => { zones[i].bright = Number(bright.value); queueSave(); });
     brk.addEventListener('input', () => { zones[i].brake_bright = Number(brk.value); bpct.textContent = brk.value + '%'; });
-    brk.addEventListener('change', () => { zones[i].brake_bright = Number(brk.value); saveCfg(); });
-    del.addEventListener('click', () => { zones.splice(i, 1); renderZones(); saveCfg(); });
+    brk.addEventListener('change', () => { zones[i].brake_bright = Number(brk.value); queueSave(); });
+    del.addEventListener('click', () => { zones.splice(i, 1); renderZones(); queueSave(); });
     card.append(sel, count, color, bright, pct, brk, bpct, del);
     list.appendChild(card);
   });
+}
+/* Debounce section-edit bursts: every save is a full NVS flash write on
+ * the device, so a color spree costs one POST per 600 ms pause. */
+let saveTimer = null;
+function queueSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveCfg, 600);
 }
 el('btnZoneAdd').onclick = () => {
   if (zones.length >= 6) {
@@ -646,7 +662,7 @@ el('btnZoneAdd').onclick = () => {
   const last = zones[zones.length - 1];
   zones.push({ role: 0, count: 2, color: last ? last.color : 0xFF0000, bright: last ? last.bright : 100 });
   renderZones();
-  saveCfg();
+  queueSave();
 };
 el('btnLightCal').onclick = calModalOpen;
 /* ---------- Forward calibration modal ---------- */
@@ -756,6 +772,22 @@ async function saveAdvField(key, sel) {
 }
 el('mDlpf').onchange = (e) => saveAdvField('gyro_dlpf', e.target);
 el('mFs').onchange = (e) => saveAdvField('gyro_fs', e.target);
+/* Brake sensitivity applies the moment the slider is released - no Save
+ * trip; the device clamps, saves to NVS and the detector picks it up.
+ * Both key names ride along: /api/config GET returns "light_brake_g" but
+ * the setter reads the NVS key "light_brk_g" on current firmware. */
+el('mBrakeG').addEventListener('input', () => {
+  el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
+});
+el('mBrakeG').onchange = async () => {
+  const v = Number(el('mBrakeG').value);
+  try {
+    const r = await post('/api/config', { light_brake_g: v, light_brk_g: v });
+    if (!r.ok) throw new Error((await r.text()) || 'save failed');
+  } catch (e) {
+    el('mMsg').textContent = 'Save failed: ' + e.message;
+  }
+};
 /* Header gyro switch: runtime-only (never persisted - the gyro always arms
  * at boot). The device plays the wheel tweak on off -> on. */
 let swGyroTouched = 0;   /* pause state-poll sync briefly after a manual flip */
