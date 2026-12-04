@@ -107,6 +107,14 @@ jobs:
           aws s3 cp "gyroX-${VERSION}.bin"        "s3://unixvoid-builds/gyrox/${VERSION}/app.bin"
           aws s3 cp "gyroX-${VERSION}.bin.sha256" "s3://unixvoid-builds/gyrox/${VERSION}/app.bin.sha256"
 
+          # Lap OTA page binaries (docs/index.html lap updater): the page
+          # fetches gyrox/<tag>/lap_base.bin and gyrox/<tag>/lap_detector.bin
+          # (lapDownloadFirmware builds the URL from the release tag).
+          aws s3 cp "lap_base-${VERSION}.bin"            "s3://unixvoid-builds/gyrox/${VERSION}/lap_base.bin"
+          aws s3 cp "lap_base-${VERSION}.bin.sha256"     "s3://unixvoid-builds/gyrox/${VERSION}/lap_base.bin.sha256"
+          aws s3 cp "lap_detector-${VERSION}.bin"        "s3://unixvoid-builds/gyrox/${VERSION}/lap_detector.bin"
+          aws s3 cp "lap_detector-${VERSION}.bin.sha256" "s3://unixvoid-builds/gyrox/${VERSION}/lap_detector.bin.sha256"
+
           # Full-image parts for the web flasher (docs/flash.html), all targets.
           # Destination keys are GENERIC (bootloader.bin / partition-table.bin /
           # app.bin) - the flasher manifest constructs part URLs from
