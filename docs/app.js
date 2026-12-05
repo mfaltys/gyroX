@@ -141,6 +141,7 @@ function applyDevMode() {
 /* Promise registered BEFORE the write so a fast response is never
  * missed. Responses arrive as notifications on 0xA102. */
 let cmdChain = Promise.resolve();   /* serializes commands - see sendCommand */
+let bleWriteChunk = 160;   /* max GATT write bytes - from DEVICE_INFO wchunk */
 let cmdTimeouts = 0;   /* consecutive timeouts - zombie-link detector */
 function sendCommand(cmd, timeoutMs) {
   if (!connected) return Promise.reject(new Error('Not connected'));
@@ -161,7 +162,46 @@ function sendCommand(cmd, timeoutMs) {
      * response to race or lose, so Chrome's single-slot GATT op queue can
      * never wedge on a zombie write. The device's notification is the one
      * completion signal; the timeout below is the backstop. */
-    const p = chrCfg.writeValueWithoutResponse(new TextEncoder().encode(JSON.stringify(cmd)));
+    const enc = new TextEncoder();
+    /* Chrome caps GATT writes at 512 bytes - not negotiable from the page.
+     * A grown section list pushes set_config past that, so oversized
+     * payloads are split into chunks framed "@K/N|<chunk>" that the device
+     * reassembles; the reply arrives as usual after the final chunk. The
+     * chunk size comes from the device (negotiated MTU - 3) - oversized
+     * chunks get truncated or rejected by the phone's stack. Fragmenting
+     * needs ble_ver >= 3 (older firmware cannot reassemble). */
+    const bytes = enc.encode(JSON.stringify(cmd));
+    const MAXC = Math.max(20, Math.min(bleWriteChunk, 460));
+    const writes = [];
+    if (bytes.length <= MAXC) {
+      writes.push(bytes);
+    } else if (bleVer >= 3) {
+      let start = 0;
+      while (start < bytes.length) {
+        let end = Math.min(start + MAXC, bytes.length);
+        if (end < bytes.length) {
+          while (end > start && (bytes[end] & 0xC0) === 0x80) end--;  /* no UTF-8 splits */
+        }
+        writes.push(bytes.slice(start, end));
+        start = end;
+      }
+    } else {
+      throw new Error('Payload too large for this firmware - update the device');
+    }
+    const send = async () => {
+      for (let k = 0; k < writes.length; k++) {
+        let data = writes[k];
+        if (writes.length > 1) {
+          const pre = enc.encode('@' + (k + 1) + '/' + writes.length + '|');
+          const merged = new Uint8Array(pre.length + data.length);
+          merged.set(pre, 0);
+          merged.set(data, pre.length);
+          data = merged;
+        }
+        await chrCfg.writeValueWithoutResponse(data);
+      }
+    };
+    const p = send();
     p.catch(e => { notifyResolve = null; reject(e); });
     setTimeout(() => {
       if (notifyResolve) {
@@ -700,6 +740,7 @@ async function openConnection() {
     const info = JSON.parse(new TextDecoder().decode((await chrInfo.readValue()).buffer));
     deviceVersion = info.version || null;
     bleVer = info.ble_ver || 1;
+    bleWriteChunk = Number(info.wchunk) || 160;
     if (deviceVersion) {
       el('otaInstalled').textContent = deviceVersion;
     }
@@ -1489,6 +1530,7 @@ function applyCfg(c) {
   el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
   el('mBrakeG').value = (c.light_brake_g === undefined ? 30 : c.light_brake_g);
   el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
+  if (c.wchunk) bleWriteChunk = Math.max(20, Math.min(Number(c.wchunk), 460));
   el('fDevName').value = c.device_name || '';
 }
 

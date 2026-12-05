@@ -197,9 +197,16 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
             const esp_app_desc_t *desc = esp_app_get_description();
             char buf[256];
             const char *dname = s_cfg.device_name[0] ? s_cfg.device_name : WEB_AP_SSID;
+            /* wchunk: the largest single GATT write this connection accepts
+             * (negotiated MTU - 3, capped to the page's chunk budget). The
+             * client splits oversized set_config payloads to this size;
+             * ble_ver 3 advertises the request-fragmentation protocol. */
+            uint16_t wchunk = ble_att_mtu(conn_handle);
+            wchunk = (wchunk > 3) ? (uint16_t)(wchunk - 3) : 20;
+            if (wchunk > 460) wchunk = 460;
             int n = snprintf(buf, sizeof(buf),
-                             "{\"version\":\"%s\",\"model\":\"gyroX\",\"name\":\"%s\",\"ble_ver\":2}",
-                             desc ? desc->version : "unknown", dname);
+                             "{\"version\":\"%s\",\"model\":\"gyroX\",\"name\":\"%s\",\"ble_ver\":3,\"wchunk\":%d}",
+                             desc ? desc->version : "unknown", dname, (int)wchunk);
             if (n < 0 || n >= (int)sizeof(buf)) n = sizeof(buf) - 1;
             rc = os_mbuf_append(ctxt->om, buf, n);
             return rc == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
@@ -256,7 +263,42 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
         buf[len] = '\0';
 
         if (chr_id == 2) { /* CONFIG - JSON command */
-            cJSON *root = cJSON_Parse((char *)buf);
+            /* Fragmented requests: a grown zone list pushes set_config past
+             * the 512-byte GATT write cap Chrome enforces, so the client
+             * splits oversized payloads into chunks framed "@K/N|<chunk>"
+             * (K = 1-based index, N = total). Chunk 1 resets the reassembly
+             * buffer; K == N completes it and the assembled JSON parses
+             * like any single write. Intermediate chunks get no reply - the
+             * client only awaits the response after the final chunk. */
+            static char frag_buf[2048];
+            static int frag_have = 0;
+            const char *json_in = (const char *)buf;
+            if (json_in[0] == '@') {
+                int k = 0, n = 0, used = 0;
+                if (sscanf(json_in, "@%d/%d|%n", &k, &n, &used) != 2 ||
+                    k < 1 || n < 1 || n > 16 || k > n) {
+                    ESP_LOGW(TAG, "Bad fragment header - dropped");
+                    return 0;
+                }
+                const char *chunk = json_in + used;
+                int clen = (int)len - used;
+                if (k == 1) frag_have = 0;   /* a new stream resets */
+                if (clen > 0) {
+                    if (frag_have + clen > (int)sizeof(frag_buf)) {
+                        ESP_LOGE(TAG, "Fragment overflow (%d bytes) - dropped", frag_have + clen);
+                        frag_have = 0;
+                        return 0;
+                    }
+                    memcpy(frag_buf + frag_have, chunk, clen);
+                    frag_have += clen;
+                }
+                if (k != n) {
+                    return 0;   /* more chunks coming - no reply */
+                }
+                frag_buf[frag_have] = '\0';
+                json_in = frag_buf;
+            }
+            cJSON *root = cJSON_Parse(json_in);
             if (!root || !cJSON_IsObject(root)) {
                 if (root) cJSON_Delete(root);
                 const char *err = "{\"error\":\"invalid JSON\"}";
@@ -360,9 +402,12 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 const esp_app_desc_t *desc = esp_app_get_description();
                 char json[256];
                 const char *dname = s_cfg.device_name[0] ? s_cfg.device_name : WEB_AP_SSID;
+                uint16_t wchunk = ble_att_mtu(conn_handle);
+                wchunk = (wchunk > 3) ? (uint16_t)(wchunk - 3) : 20;
+                if (wchunk > 460) wchunk = 460;
                 int n = snprintf(json, sizeof(json),
-                                 "{\"ok\":true,\"version\":\"%s\",\"model\":\"gyroX\",\"name\":\"%s\",\"ble_ver\":2}",
-                                 desc ? desc->version : "unknown", dname);
+                                 "{\"ok\":true,\"version\":\"%s\",\"model\":\"gyroX\",\"name\":\"%s\",\"ble_ver\":3,\"wchunk\":%d}",
+                                 desc ? desc->version : "unknown", dname, (int)wchunk);
                 if (n < 0 || n >= (int)sizeof(json)) n = sizeof(json) - 1;
                 notify_json(conn_handle, chr_cfg_handle, json);
                 return 0;
