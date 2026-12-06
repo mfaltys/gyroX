@@ -249,12 +249,18 @@ static void leds_compose_and_push(void)
             lit = s_cfg.leds_on && braking_now && (now / 50000) % 2 == 0;
             pct = z->bright;
         } else if (z->role == LIGHT_ROLE_F1) {
-            /* F1 rain light v2: a static light at the idle brightness that
-             * pulses to the blink brightness at 4 Hz while the car is
-             * staged (at rest). Dual sliders, same pair as the brake
-             * role: bright = static level, brake_bright = blink level. */
-            lit = s_cfg.leds_on;
-            pct = (s_staged && (now / 125000) % 2 == 0) ? z->brake_bright : z->bright;
+            /* F1 rain light v2: a static light at the idle brightness while
+             * the car is moving, and an on/off rain-light blink while the
+             * car is staged (at rest) - ON at the blink brightness, fully
+             * OFF between flashes. Dual sliders, same pair as the brake
+             * role: bright = idle level, brake_bright = blink level. */
+            if (s_staged) {
+                lit = s_cfg.leds_on && (now / 125000) % 2 == 0;
+                pct = z->brake_bright;
+            } else {
+                lit = s_cfg.leds_on;
+                pct = z->bright;
+            }
         } else {
             /* STATIC: color x brightness whenever master power is on. */
             lit = s_cfg.leds_on;

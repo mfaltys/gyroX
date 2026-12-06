@@ -171,7 +171,7 @@ a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 | leds_on | LED rail power | 0 |
 | leds_color | LED rail color, 0xRRGGBB | 0xFF0000 |
 | leds_bright | LED rail brightness, % (legacy - migrates into the zone list) | 100 |
-| light_zones | Ordered zone list (blob): role 0 static / 1 brake / 2 flash-brake / 3 F1 light (static idle + blink pulse while staged), count, color, brightness % (brake_bright = brake/blink level for roles 1 and 3) - wire order = list order | one static zone, 3 LEDs |
+| light_zones | Ordered zone list (blob): role 0 static / 1 brake / 2 flash-brake / 3 F1 light (idle while moving, on/off blink while staged), count, color, brightness % (brake_bright = brake/blink level for roles 1 and 3) - wire order = list order | one static zone, 3 LEDs |
 | light_brake_axis | Brake detector forward axis: 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z | 0 |
 | light_brake_g | Brake trigger threshold, g x100 (max 100) | 30 |
 | light_brake_on | Brake lights feature | 1 |

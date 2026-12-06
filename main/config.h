@@ -89,13 +89,13 @@
  *   STATIC      - color x brightness whenever the master power is on
  *   BRAKE       - dark at idle, full brightness while hard decel lasts
  *   FLASH_BRAKE - rapid flash while hard decel lasts (racer style)
- *   F1          - static light at idle brightness; pulses to the blink
- *                 brightness at 4 Hz while the car is staged (at rest)
+ *   F1          - static light at idle brightness while moving; on/off
+ *                 blink at the blink brightness while staged (at rest)
  * The default single static zone (3 LEDs) reproduces the original rail. */
 #define LIGHT_ROLE_STATIC       0
 #define LIGHT_ROLE_BRAKE_LIGHTS 1  /* two sliders: idle + brake brightness */
 #define LIGHT_ROLE_FLASH_BRAKE  2  /* 10 Hz flash while braking            */
-#define LIGHT_ROLE_F1           3  /* static idle + 4 Hz blink while staged */
+#define LIGHT_ROLE_F1           3  /* idle while moving, on/off blink while staged */
 #define LIGHT_ZONES_MAX  6
 
 typedef struct {
