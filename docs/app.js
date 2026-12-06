@@ -1783,7 +1783,7 @@ function renderZones() {
     bright.min = '0';
     bright.max = '100';
     bright.value = z.bright;
-    bright.title = 'Brightness while cruising (idle)';
+    bright.title = 'Brightness while cruising / static (idle)';
     const pct = document.createElement('span');
     pct.className = 'z-pct';
     pct.textContent = z.bright + '%';
@@ -1792,19 +1792,19 @@ function renderZones() {
     brk.min = '0';
     brk.max = '100';
     brk.value = z.brake_bright;
-    brk.title = 'Brightness while braking (Brake lights sections only)';
-    brk.style.display = (z.role === 1) ? '' : 'none';
+    brk.title = 'Brightness while braking / blinking (Brake and F1 sections)';
+    brk.style.display = (z.role === 1 || z.role === 3) ? '' : 'none';
     const bpct = document.createElement('span');
     bpct.className = 'z-pct';
     bpct.textContent = z.brake_bright + '%';
-    bpct.style.display = (z.role === 1) ? '' : 'none';
+    bpct.style.display = (z.role === 1 || z.role === 3) ? '' : 'none';
     const del = document.createElement('button');
     del.className = 'z-del';
     del.textContent = '×';
     del.title = 'Remove section';
     sel.addEventListener('change', () => {
       zones[i].role = Number(sel.value);
-      const isBrake = zones[i].role === 1;
+      const isBrake = zones[i].role === 1 || zones[i].role === 3;
       brk.style.display = isBrake ? '' : 'none';
       bpct.style.display = isBrake ? '' : 'none';
       pushZ();
