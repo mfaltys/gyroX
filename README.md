@@ -9,31 +9,32 @@ Steering gyro + lap timer for RC cars
 [![Lap timer](https://img.shields.io/badge/🏁_lap_timer-38bdf8)](https://mfaltys.github.io/gyroX/#lap)
 [![Web flasher](https://img.shields.io/badge/⚡_web_flasher-38bdf8)](https://mfaltys.github.io/gyroX/flash.html)
 
-*ESP-IDF 6.0.1 · Seeed XIAO ESP32-C3 / S3*
+*ESP-IDF 6.0.1 · ESP32-C6 (custom PCB) / S3*
 
 </div>
 
 ---
 
-gyroX is a small steering gyro for RC cars, built on a Seeed XIAO ESP32-C3 and an
-MPU-6050. It goes between your ELRS receiver and the steering servo: it reads the
-receiver PWM, adds yaw correction from the gyro, and drives the servo.
+gyroX is a small steering gyro for RC cars, built on a custom carrier PCB
+around the ESP32-C6-MINI-1U-H4 module with a BMI323 gyro on SPI. It goes
+between your ELRS receiver and the steering servo: it reads the receiver PWM,
+adds yaw correction from the gyro, and drives the servo.
 
 ```
 Receiver (PWM) ──┐
-                 ├─ XIAO ESP32C3 ──► Servo
-MPU-6050 (I2C) ─┘        (gyro mixing)
+                 ├─ ESP32-C6 ──► Servo
+BMI323 (SPI) ────┘        (gyro mixing)
 ```
 
 Settings live in a web UI the board hosts over Wi-Fi. The AP is off by default - hold
-the XIAO boot button for ~3 s after power-up to turn it on, and it goes away again on
+the PCB button for ~3 s after power-up to turn it on, and it goes away again on
 the next power cycle.
 
 There's also a lap timer in here now. Two more boards:
 
 | Target | Chip | Job |
 |---|---|---|
-| `gyroX` | ESP32-C3 | the steering gyro itself |
+| `gyroX` | ESP32-C6 | the steering gyro itself |
 | `lap_detector` | ESP32-S3 | sits at the start/finish line, watches for the car's BLE beacon to come around |
 | `lap_base` | ESP32-S3 | takes the passes over I2C, hands lap times to your phone over BLE |
 
@@ -61,7 +62,7 @@ Published tags are immutable - never re-point one.
 ## Features
 
 - PWM input decode (ELRS steering channel); signal-lost failsafe centers the steering
-- MPU-6050 gyro, zero-rate calibration stored in NVS
+- BMI323 6-axis IMU over SPI, zero-rate gyro calibration stored in NVS
 - Two mixing modes: rate (correction proportional to yaw rate) and heading hold
   (target captured with "Reset heading-hold target")
 - Adjustable gain, axis reversing, deadband, trim, servo min/center/max (µs)
@@ -77,65 +78,57 @@ Published tags are immutable - never re-point one.
 - Settings survive reboots (NVS)
 - 100 Hz control loop
 
-## Wiring (suggested defaults)
+## Wiring (fixed by the carrier PCB)
 
-The XIAO ESP32C3 silkscreen labels (D0-D10) map to raw GPIO numbers like this:
+The custom carrier PCB routes everything - these are the GPIOs the firmware
+expects (compile-time defaults in `main/config.h`):
 
-| XIAO silk | D0 | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9 | D10 |
-|-----------|----|----|----|----|----|----|----|----|----|----|-----|
-| **GPIO**  | 2  | 3  | 4  | 5  | 6  | 7  | 21 | 20 | 8  | 9  | 10  |
-| **Note**  |    |    |    |    | SCL| SDA| TX | RX | SCK| BOOT| MOSI|
+| GPIO | Function | Connects to |
+|------|----------|-------------|
+| **GPIO 0** | PWM input | ELRS receiver steering-channel signal |
+| **GPIO 1** | Servo signal | Servo signal wire (usually white/orange) |
+| **GPIO 2** | Button | PCB pushbutton (onboard, active low) |
+| **GPIO 4** | Gyro SPI SCK | BMI323 SCK |
+| **GPIO 5** | Gyro SPI MOSI | BMI323 SDI |
+| **GPIO 6** | Gyro SPI MISO | BMI323 SDO |
+| **GPIO 7** | Gyro SPI CS | BMI323 CSB |
+| **GPIO 3** | Gyro INT1 | BMI323 INT1 (wired, unused by the firmware) |
+| **GPIO 18** | Expansion port SIG ("XTRA CH") | WS2812B data-in **or** GPS TX0 (via 1k) |
+| GND | Common ground | Servo GND, receiver GND, port GND |
+| 5V / 3V3 | Power | Servo/BEC rail; port header feeds 5 V |
 
-Wire by the **silkscreen name**:
+> **Reserved pins on this board:** GPIO 8/9/15 (strapping), GPIO 16/17 (UART0 -
+> the flashing/console UART through the external auto-reset flasher - this
+> board has no onboard USB), GPIO 24-30 (in-package flash).
 
-| XIAO pin (silk) | GPIO | Function | Connects to |
-|-----------------|------|----------|-------------|
-| **D5** | GPIO 7 | I2C SDA | MPU-6050 SDA |
-| **D4** | GPIO 6 | I2C SCL | MPU-6050 SCL |
-| **D8** | GPIO 8 | Servo signal | Servo signal wire (usually white/orange) |
-| **D10** | GPIO 10 | PWM input | ELRS receiver steering-channel signal |
-| **D6** | GPIO 21 | WS2812B data | 3-LED rail data-in (first LED's DIN) |
-| GND | - | Common ground | MPU-6050 GND, servo GND, receiver GND |
-| 5V / 3V3 | - | Power | MPU-6050 VCC (3V3 recommended) |
+The **button (GPIO 2)** is on the PCB itself - no wiring needed.
 
-> **Do not use D9 for the servo** - D9 is GPIO9, the XIAO's boot-button pin. The button
-> shorts that pin to ground, which fights the servo PWM output and glitches the servo
-> every time it's pressed. D8 (GPIO8) is fine - it's a boot strapping pin, but the servo
-> input is high-impedance and never drives it, so boot mode is unaffected.
+> **Can you hold the button at power-up?** Yes - unlike the old XIAO's GPIO 9,
+> GPIO 2 is not a strapping pin on the ESP32-C6, so holding it at reset is
+> harmless. The firmware still only checks the button after boot: hold it for
+> ~3 s once the car is powered.
 
-The **boot button (GPIO 9 / D9)** is on the board itself - no wiring needed.
+**Power:** run the servo from its own supply/BEC, not the module's 3V3 rail.
+All grounds must be common - the port header's 5V pin is the BEC rail that
+powers the lights or the GPS kit.
 
-> **Why not hold the button at power-up?** GPIO 9 is a strapping pin on the ESP32-C3:
-> held low at reset it puts the chip into the ROM download mode (that's the usual
-> flash gesture). The firmware therefore only checks the button *after* boot - hold it
-> for ~3 s once the car is powered. If you accidentally end up in download mode
-> (no app logs on the serial monitor, board appears dead), just power-cycle without
-> touching the button.
-
-**Power:** run the servo from its own supply/BEC, not the XIAO. All grounds must be common.
-Power the MPU-6050 module from **3V3** - most breakout boards (GY-521) tie their I2C
-pull-ups to VCC, so feeding them 5 V puts 5 V on the ESP32-C3 I2C pins, which are not
-5 V tolerant. Most modules include I2C pull-ups; if yours doesn't, the firmware's
-internal pull-ups usually suffice at 100 kHz.
-
-**LED rail:** 3× WS2812B on **D6 (GPIO 21)** - data into the first LED's DIN, powered
-from 3V3 with common GND. Full white on all three draws ~150-200 mA; prefer medium
-colors, or feed the rail from an external supply (common ground still required).
-The rail lives on the **expansion port**: the pin defaults to D6 but is user-settable
-(Advanced → Port pin, temporary bring-up setting), and the same pin can instead carry
-a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
+**LED rail:** 3× WS2812B on the **expansion port** ("XTRA CH", GPIO 18) - data
+into the first LED's DIN, powered from the port's 5V pin with common GND. Full
+white on all three draws ~150-200 mA; prefer medium colors, or feed the rail
+from an external supply (common ground still required). The same pin can
+instead carry a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 
 > GPIO pins are compile-time defaults in `main/config.h` - change them there and rebuild
 > if you want a different layout. All *tuning* values (gain, mode, trim, servo limits…)
-> are stored in NVS and editable over the web UI. The boot button (GPIO 9) is not
-> remappable.
+> are stored in NVS and editable over the web UI. The port pin is fixed by the PCB
+> (GPIO 18) and is not a setting; the button (GPIO 2) is not remappable either.
 
 ## How it works
 
 1. **Drive mode (default):** power the car **without** holding the boot button.
    - No Wi-Fi is started.
    - The mixer runs at 100 Hz: `output = clamp(rx + gyro_correction, -100, 100)`.
-   - On first boot (no saved gyro offset) the firmware auto-calibrates the MPU-6050
+   - On first boot (no saved gyro offset) the firmware auto-calibrates the gyro
      zero-rate offset - **keep the car still for ~1.5 s after power-up**.
 
 2. **Web UI mode:** power up normally, then **press and hold the boot button for
@@ -176,14 +169,15 @@ a GP-02-Kit GPS (Port → GPS speed) - see `port_implementation.md`.
 | light_brake_g | Brake trigger threshold, g x100 (max 100) | 30 |
 | light_brake_on | Brake lights feature | 1 |
 | xtra_mode | Port function: 0 off, 1 lights, 2 gps | 1 (lights) |
-| xtra_pin | Port GPIO (dev-only setting, frozen at production) | 21 |
 | gps_units | GPS display units: 0 km/h, 1 mph | 1 (mph) |
 | web_ap_ssid | AP SSID in web UI mode | gyroX |
 
 ## Build & flash
 
-The XIAO boards use their native USB-Serial-JTAG for flashing - Windows should show a
-COM port automatically.
+The carrier PCB has **no onboard USB** - flashing and the serial console both run
+over UART0 (GPIO 16/17) through the external auto-reset flasher (`build.bat flash
+-p COMx`). Day-to-day firmware updates go over the air: BLE (phone app) or the
+AP web UI's OTA page.
 
 ### Flashing from the browser
 
@@ -197,14 +191,14 @@ mode, hold its BOOT button while re-plugging.
 ```
 gyroX/
 ├── CMakeLists.txt
-├── sdkconfig.defaults      # ESP-IDF sdkconfig overrides (esp32c3, 4 MB, custom partitions)
+├── sdkconfig.defaults      # ESP-IDF sdkconfig overrides (esp32c6, 4 MB, custom partitions)
 ├── partitions.csv          # NVS + dual OTA app slots (ota_0/ota_1) + otadata
 ├── README.md
-├── main/                   # gyroX firmware (ESP32-C3)
+├── main/                   # gyroX firmware (ESP32-C6)
 │   ├── CMakeLists.txt
-│   ├── app_main.c          # entry point: boot-button monitor (3 s hold), gyro cal, mixer task
+│   ├── app_main.c          # entry point: button monitor (3 s hold), gyro cal, mixer task
 │   ├── config.h / config.c # NVS settings with first-boot defaults
-│   ├── gyro.h / gyro.c     # MPU-6050 driver + heading integration
+│   ├── gyro.h / gyro.c     # BMI323 driver (SPI) + heading integration
 │   ├── pwm_in.h / pwm_in.c # ELRS PWM input decode (GPIO ISR)
 │   ├── servo.h / servo.c   # LEDC servo output
 │   ├── leds.h / leds.c     # WS2812B rail (RMT) - on/off + color

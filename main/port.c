@@ -5,9 +5,12 @@
  *   Lights - WS2812B rail on RMT (leds.c)
  *   GPS    - UART1 NMEA input + telemetry (gps.c)
  *
- * Mode and pin come from s_cfg (NVS) and are applied through the same
- * config -> save -> apply-hook flow as every other setting. A rejected
- * pin/mode combination leaves the previously running driver in place. */
+ * Mode comes from s_cfg (NVS) and is applied through the same config ->
+ * save -> apply-hook flow as every other setting. A rejected mode leaves
+ * the previously running driver in place. The pad itself is compile-time:
+ * every carrier PCB routes XTRA CH to GPIO_PORT_SIG, so there is no
+ * runtime pin setting anymore. */
+
 
 #include "port.h"
 #include "leds.h"
@@ -36,47 +39,35 @@ static void set_err(const char *fmt, ...)
 
 bool port_pin_valid(int32_t gpio, port_mode_t mode)
 {
+    (void)mode;   /* the only routed port pin (GPIO18) suits every mode */
     if (gpio < 0 || gpio > 45) {
         set_err("GPIO %d is out of range", (int)gpio);
         return false;
     }
 
-#if defined(CONFIG_IDF_TARGET_ESP32C6)
-    /* ESP32-C6 rules (refine per-PCB when the carrier lands): */
+    /* ESP32-C6 carrier PCB: pins that are strapped, reserved, or already
+     * routed to something else on this board. Only checked defensively -
+     * the port pin is compile-time, so this sees exactly one value. */
     if (gpio == 12 || gpio == 13) { set_err("GPIO%d is the USB-Serial-JTAG pins", (int)gpio); return false; }
     if (gpio == 16 || gpio == 17) { set_err("GPIO%d is the flashing UART (UART0)", (int)gpio); return false; }
     if (gpio == 8 || gpio == 9 || gpio == 15) { set_err("GPIO%d is a strapping pin on C6", (int)gpio); return false; }
     if (gpio >= 24) { set_err("GPIO%d belongs to the in-package flash", (int)gpio); return false; }
-    /* GPIO4-7 are the wired JTAG pins - usable but discouraged. */
-#else
-    /* XIAO ESP32-C3: pins that are in use, strapped, or not on the header */
-    if (gpio == GPIO_I2C_SDA || gpio == GPIO_I2C_SCL) { set_err("GPIO%d is the MPU-6050 I2C bus", (int)gpio); return false; }
-    if (gpio == GPIO_SERVO_OUT) { set_err("GPIO%d is the servo output", (int)gpio); return false; }
     if (gpio == GPIO_PWM_IN) { set_err("GPIO%d is the receiver input", (int)gpio); return false; }
-    if (gpio == GPIO_BOOT_BTN) { set_err("GPIO%d is the boot button", (int)gpio); return false; }
-    if (gpio >= 11 && gpio <= 17) { set_err("GPIO%d belongs to the SPI flash", (int)gpio); return false; }
-    if (gpio == 18 || gpio == 19) { set_err("GPIO%d is the USB data pin", (int)gpio); return false; }
-    if (gpio == 20) { set_err("GPIO%d is the console RX", (int)gpio); return false; }
-    if (gpio == 2) { set_err("GPIO%d is a strapping pin - pick another", (int)gpio); return false; }
-    if (gpio == 21 && mode == PORT_GPS) {
-        /* GPIO21 is UART0 console TX (and the factory LED pin): driving NMEA
-         * next to log output corrupts both directions. Lights is fine. */
-        set_err("GPIO21 cannot run GPS (console TX) - set the Port pin to 3/4/5 in Advanced first");
+    if (gpio == GPIO_SERVO_OUT) { set_err("GPIO%d is the servo output", (int)gpio); return false; }
+    if (gpio == GPIO_BOOT_BTN) { set_err("GPIO%d is the button", (int)gpio); return false; }
+    if (gpio >= GPIO_GYRO_INT1 && gpio <= GPIO_GYRO_CS) {
+        set_err("GPIO%d is the BMI323 SPI bus / interrupt", (int)gpio);
         return false;
     }
-#endif
     return true;
 }
 
 /* Park a released pad as a safe input. The console UART pads are skipped:
- * resetting them would kill the serial log. */
+ * resetting them would kill the serial log (UART0 on GPIO16/17, shared with
+ * the external auto-reset flasher). */
 static void park_pad(int32_t pin)
 {
-#if defined(CONFIG_IDF_TARGET_ESP32C6)
     const int console_tx = 16, console_rx = 17;
-#else
-    const int console_tx = 21, console_rx = 20;
-#endif
     if (pin < 0 || pin == console_tx || pin == console_rx) {
         return;
     }
@@ -133,27 +124,20 @@ static esp_err_t port_start(port_mode_t mode, int32_t pin)
 void port_init(void)
 {
     port_mode_t want = (port_mode_t)s_cfg.xtra_mode;
-    int32_t pin = s_cfg.xtra_pin;
 
     if (want != PORT_OFF && want != PORT_LIGHTS && want != PORT_GPS) {
         ESP_LOGW(TAG, "Saved port mode %d not implemented - using Lights", (int)want);
         want = PORT_LIGHTS;
-        pin = DEF_XTRA_PIN;
-    }
-    if (!port_pin_valid(pin, want)) {
-        ESP_LOGW(TAG, "Saved port pin %d rejected (%s) - using Lights on GPIO%d",
-                 (int)pin, port_last_error(), (int)DEF_XTRA_PIN);
-        want = PORT_LIGHTS;
-        pin = DEF_XTRA_PIN;
         s_cfg.xtra_mode = (int32_t)want;
-        s_cfg.xtra_pin = pin;
         config_save();
     }
 
+    /* The carrier PCB routes exactly one spare IO to the XTRA CH header, so
+     * the pad is compile-time (GPIO_PORT_SIG) - only the mode is a setting. */
     snprintf(s_err, sizeof(s_err), "ok");
-    if (port_start(want, pin) == ESP_OK) {
+    if (port_start(want, GPIO_PORT_SIG) == ESP_OK) {
         s_mode = want;
-        s_pin = pin;
+        s_pin = GPIO_PORT_SIG;
         ESP_LOGI(TAG, "Port: mode=%d pin=GPIO%d", (int)s_mode, (int)s_pin);
     } else {
         ESP_LOGE(TAG, "Port start failed (%s) - port disabled", port_last_error());
@@ -165,9 +149,8 @@ void port_init(void)
 esp_err_t port_apply(void)
 {
     port_mode_t want = (port_mode_t)s_cfg.xtra_mode;
-    int32_t want_pin = s_cfg.xtra_pin;
 
-    if (want == s_mode && want_pin == s_pin) {
+    if (want == s_mode) {
         /* Nothing to switch. A Lights-mode color/brightness change reaches
          * the rail through the mixing task's 100 Hz leds_service() within
          * one control tick - deliberately NOT pushed from here: this runs
@@ -180,19 +163,16 @@ esp_err_t port_apply(void)
         set_err("Port mode %d is not implemented", (int)want);
         return ESP_ERR_INVALID_ARG;
     }
-    if (!port_pin_valid(want_pin, want)) {
-        return ESP_ERR_INVALID_ARG;   /* reason already set */
-    }
 
     port_teardown();
-    esp_err_t err = port_start(want, want_pin);
+    esp_err_t err = port_start(want, GPIO_PORT_SIG);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Port switch to mode %d on GPIO%d failed: %s",
-                 (int)want, (int)want_pin, port_last_error());
+                 (int)want, (int)GPIO_PORT_SIG, port_last_error());
         return err;
     }
     s_mode = want;
-    s_pin = want_pin;
+    s_pin = GPIO_PORT_SIG;
     ESP_LOGI(TAG, "Port: mode=%d pin=GPIO%d", (int)s_mode, (int)s_pin);
     return ESP_OK;
 }

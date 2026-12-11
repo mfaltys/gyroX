@@ -182,8 +182,6 @@ esp_err_t config_load(void)
     }
     if (nvs_get_i32(handle, CFG_XTRA_MODE, &v) != ESP_OK) { v = DEF_XTRA_MODE; dirty = true; }
     s_cfg.xtra_mode = v;
-    if (nvs_get_i32(handle, CFG_XTRA_PIN, &v) != ESP_OK) { v = DEF_XTRA_PIN; dirty = true; }
-    s_cfg.xtra_pin = v;
     if (nvs_get_i32(handle, CFG_GPS_UNITS, &v) != ESP_OK) { v = DEF_GPS_UNITS; dirty = true; }
     s_cfg.gps_units = v;
     if (nvs_get_i32(handle, CFG_LIGHT_BRAKE_AXIS, &v) != ESP_OK) { v = DEF_LIGHT_BRAKE_AXIS; dirty = true; }
@@ -227,7 +225,6 @@ esp_err_t config_load(void)
         nvs_set_blob(handle, CFG_LIGHT_ZONES_V2, s_cfg.light_zones, sizeof(s_cfg.light_zones));
         nvs_set_i32(handle, CFG_LIGHT_ZONE_N, s_cfg.light_zone_n);
         nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
-        nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
         nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
         nvs_set_i32(handle, CFG_LIGHT_BRAKE_AXIS, s_cfg.light_brake_axis);
         nvs_set_i32(handle, CFG_LIGHT_BRAKE_G, s_cfg.light_brake_g);
@@ -277,7 +274,6 @@ static esp_err_t config_write_nvs(void)
      * are deliberately NOT written here - gps.c owns their NVS keys and
      * flushes them on its own schedule (run end / 60 s dirty timer). */
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_MODE, s_cfg.xtra_mode);
-    if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_XTRA_PIN, s_cfg.xtra_pin);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_GPS_UNITS, s_cfg.gps_units);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LIGHT_BRAKE_AXIS, s_cfg.light_brake_axis);
     if (ret == ESP_OK) ret = nvs_set_i32(handle, CFG_LIGHT_BRAKE_G, s_cfg.light_brake_g);
@@ -407,7 +403,6 @@ void config_apply_defaults(void)
     s_cfg.light_brake_axis = DEF_LIGHT_BRAKE_AXIS;
     s_cfg.light_brake_g = DEF_LIGHT_BRAKE_G;
     s_cfg.xtra_mode = DEF_XTRA_MODE;
-    s_cfg.xtra_pin = DEF_XTRA_PIN;
     s_cfg.gps_units = DEF_GPS_UNITS;
     s_cfg.device_name[0] = '\0';
 }
@@ -512,11 +507,10 @@ esp_err_t config_set_from_json(cJSON *root)
     }
 
     /* Port: mode 3 (throttle) is reserved and not accepted until it exists.
-     * xtra_pin is only range-clamped here - semantic validation (strap pins,
-     * console pins, in-use pins) happens in the port layer, which can reject
-     * the change and leave the previously running configuration in place. */
+     * The port pin is compile-time (GPIO_PORT_SIG) - only the mode is a
+     * setting. Semantic validation happens in the port layer, which can
+     * reject the change and leave the previously running mode in place. */
     UPDATE_I32(CFG_XTRA_MODE, xtra_mode, 0, 2);
-    UPDATE_I32(CFG_XTRA_PIN, xtra_pin, 0, 45);
     UPDATE_I32(CFG_GPS_UNITS, gps_units, 0, 1);
     UPDATE_I32(CFG_LIGHT_BRAKE_AXIS, light_brake_axis, 0, 5);
     UPDATE_I32(CFG_LIGHT_BRAKE_G, light_brake_g, 10, 100);

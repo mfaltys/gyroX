@@ -13,7 +13,7 @@ typedef struct {
     int32_t correction;   /* gyro steering correction, -100..100 */
     int32_t output;       /* final servo value, -100..100 */
     bool rx_valid;        /* receiver signal present */
-    bool gyro_ready;      /* MPU-6050 responding */
+    bool gyro_ready;      /* IMU responding */
     bool gyro_on;         /* correction enabled - boot button tap toggles it */
 } mixing_state_t;
 

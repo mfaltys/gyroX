@@ -23,14 +23,14 @@ typedef enum {
     PORT_THROTTLE = 3,   /* reserved - rejected until implemented */
 } port_mode_t;
 
-/* Boot: apply s_cfg.xtra_mode + s_cfg.xtra_pin. An invalid saved combination
- * falls back to Lights on the default pin (and rewrites NVS so the UI stays
- * consistent with what actually runs). */
+/* Boot: apply s_cfg.xtra_mode on the compile-time port pin (GPIO_PORT_SIG).
+ * An invalid saved mode falls back to Lights (and rewrites NVS so the UI
+ * stays consistent with what actually runs). */
 void port_init(void);
 
-/* Live-apply s_cfg -> running port (diffs against the running state; no-op
- * when nothing changed). Returns ESP_ERR_INVALID_ARG with a human-readable
- * reason in port_last_error() when the pin/mode combination is rejected -
+/* Live-apply s_cfg -> running port (diffs the mode against the running
+ * state; no-op when nothing changed). Returns ESP_ERR_INVALID_ARG with a
+ * human-readable reason in port_last_error() when the mode is rejected -
  * the running configuration keeps working in that case. Also re-pushes the
  * LED state when Lights mode is already active (color/brightness changes). */
 esp_err_t port_apply(void);

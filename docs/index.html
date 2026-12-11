@@ -220,7 +220,7 @@
           <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
           <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
           <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
-          <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
+          <div class="tel-item"><div class="tel-label">Sats</div><div class="tel-val" id="gSats">--</div><div class="tel-unit">visible</div></div>
         </div>
         <div class="row" style="margin-top:10px;">
           <button id="btnGpsRefresh" class="btn-full" style="flex:1; width:auto; text-align:center;">Refresh</button>
@@ -271,16 +271,6 @@
         <label title="When on, gyro assist is OFF at power-up - tap the button or use the header switch to arm it for that run. A power cycle always returns it to off.">Start with gyro off</label>
         <label class="switch sm"><input type="checkbox" id="mBootOff"><span class="sl"></span></label>
       </div>
-
-      <div class="sep">Port (dev)</div>
-      <div class="row">
-        <label>Port pin (GPIO)</label>
-        <span class="ver-line">
-          <input type="text" id="mPortPin" class="num" inputmode="numeric" placeholder="21">
-          <button id="btnSavePin" class="btn-mini">Save</button>
-        </span>
-      </div>
-      <div id="portPinMsg" class="msg"></div>
 
       <div class="sep">Firmware update (OTA)</div>
       <div class="ota-box" id="otaBox">

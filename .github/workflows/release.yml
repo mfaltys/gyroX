@@ -1,5 +1,5 @@
 # Release pipeline: push a semver tag (v1.2.3) → build ALL firmware targets
-# (gyroX C3 + lap detector/base S3) in the official ESP-IDF environment →
+# (gyroX C6 + lap detector/base S3) in the official ESP-IDF environment →
 # attach the .bins (+ sha256 sidecars) to an auto-generated GitHub Release.
 # The BLE web page discovers releases via the GitHub API; the web flasher
 # (docs/flash.html) flashes full images from S3 - no manifest to maintain.
@@ -22,11 +22,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build firmware (ESP-IDF 6.0.1, esp32c3)
+      - name: Build firmware (ESP-IDF 6.0.1, esp32c6)
         uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: v6.0.1
-          target: esp32c3
+          target: esp32c6
 
       - name: Build lap_detector (ESP-IDF 6.0.1, esp32s3)
         uses: espressif/esp-idf-ci-action@v1
@@ -48,7 +48,7 @@ jobs:
           echo "Building version: $VERSION"
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-          # gyroX (C3): app.bin for BLE OTA + full-image parts for the web flasher
+          # gyroX (C6): app.bin for BLE OTA + full-image parts for the web flasher
           cp build/gyroX.bin "gyroX-${VERSION}.bin"
           cp build/bootloader/bootloader.bin "gyroX-${VERSION}-bootloader.bin"
           cp build/partition_table/partition-table.bin "gyroX-${VERSION}-partition-table.bin"

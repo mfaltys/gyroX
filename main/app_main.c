@@ -1,18 +1,19 @@
-/* gyroX - RC car gyro for Seeed XIAO ESP32C3 + MPU-6050
+/* gyroX - RC car steering gyro for the custom carrier PCB
+ * (ESP32-C6-MINI-1U-H4 + BMI323 over SPI)
  *
  * Sits between an ELRS PWM receiver and the steering servo:
  *   RX PWM -> gyro correction -> servo PWM
  *
- * Boot button (GPIO 9 on XIAO ESP32C3) while driving:
+ * PCB pushbutton (GPIO 2, active low with internal pull-up) while driving:
  *   Short tap -> toggle gyro correction off/on (it always starts ON)
  *   Hold ~3 s -> Wi-Fi AP + web UI for configuring gyro settings (one-shot;
  *                gone again after a power cycle unless held again)
  * A quick servo tweak plays as a physical cue when the AP comes up ("you can
  * release the button") and when the gyro is switched back on.
  *
- * GPIO 9 is a strapping pin: holding it AT power-up/reset puts the chip into
- * ROM download mode (that is the flash gesture), so the button can only be
- * sampled once the app is running.
+ * Unlike the old XIAO's GPIO9 boot button, GPIO2 is NOT a strapping pin on
+ * the ESP32-C6: holding it at power-up is harmless, but the firmware still
+ * only samples the button once the app is running.
  */
 
 #include "config.h"
@@ -35,9 +36,10 @@
 static const char *TAG = "GYROX";
 static volatile bool s_web_started = false;
 
-/* Boot button: the XIAO boot button pulls GPIO 9 to GND. GPIO 9 is a
- * strapping pin (low at reset = ROM download mode), so it is only sampled
- * AFTER the app is running:
+/* Button: the PCB pushbutton pulls GPIO 2 to GND (active low, internal
+ * pull-up). GPIO 2 is not a strapping pin on the ESP32-C6, so holding it at
+ * reset is harmless - but the button is still only sampled AFTER the app is
+ * running:
  *   - a press shorter than WEB_BTN_HOLD_MS (and at least WEB_BTN_TAP_MIN_MS,
  *     bounce filtering) toggles gyro correction on/off;
  *   - a continuous hold of WEB_BTN_HOLD_MS starts the AP + web UI and plays
@@ -58,11 +60,15 @@ static void button_task(void *arg)
             held_ms += WEB_BTN_POLL_MS;
             if (held_ms >= WEB_BTN_HOLD_MS && !s_web_started) {
                 s_web_started = true;
-                ESP_LOGI(TAG, "Boot button held %d ms - starting web UI", (int)WEB_BTN_HOLD_MS);
+#if GYROX_RF_ENABLE
+                ESP_LOGI(TAG, "Button held %d ms - starting web UI", (int)WEB_BTN_HOLD_MS);
                 web_start();
                 /* Physical cue: AP is up, the button can be released. */
                 mixing_tweak(false);
                 ESP_LOGI(TAG, "Web UI mode active - you can release the button");
+#else
+                ESP_LOGW(TAG, "Button held - RF is off (GYROX_RF_ENABLE 0), no web UI");
+#endif
                 vTaskDelete(NULL);   /* one-shot: AP stays up until power cycle */
             }
             was_down = true;
@@ -103,12 +109,15 @@ static void mixing_task(void *arg)
 
 void app_main(void)
 {
-    ESP_LOGI(TAG, "gyroX starting (ESP-IDF target: esp32c3)");
+    ESP_LOGI(TAG, "gyroX starting (ESP-IDF target: esp32c6)");
+#if !GYROX_RF_ENABLE
+    ESP_LOGW(TAG, "RF disabled (GYROX_RF_ENABLE 0) - BLE + web UI are compiled out");
+#endif
 
     config_load();
 
     /* Gyro: init + calibrate if we have no saved offset (car must be still).
-     * If the MPU-6050 is missing/unwired we keep running without gyro
+     * If the BMI323 is missing/unwired we keep running without gyro
      * correction instead of crashing - servo still follows the receiver. */
     if (gyro_init() == ESP_OK) {
         if (s_cfg.gyro_z_offset == 0.0f) {
@@ -116,9 +125,10 @@ void app_main(void)
             gyro_calibrate(GYRO_CAL_SAMPLES);
         }
     } else {
-        ESP_LOGE(TAG, "MPU-6050 not found - running WITHOUT gyro correction");
-        ESP_LOGE(TAG, "Check wiring: SDA=XIAO D5 (GPIO%d), SCL=XIAO D4 (GPIO%d), AD0->GND, VCC, GND",
-                 (int)GPIO_I2C_SDA, (int)GPIO_I2C_SCL);
+        ESP_LOGE(TAG, "BMI323 not found - running WITHOUT gyro correction");
+        ESP_LOGE(TAG, "Check wiring: SCK=GPIO%d SDI=GPIO%d SDO=GPIO%d CSB=GPIO%d, VCC, GND",
+                 (int)GPIO_GYRO_SCK, (int)GPIO_GYRO_MOSI,
+                 (int)GPIO_GYRO_MISO, (int)GPIO_GYRO_CS);
     }
 
     pwm_in_init(GPIO_PWM_IN);
@@ -132,16 +142,20 @@ void app_main(void)
 
     /* BLE: always-on config + OTA channel. Stopped when the AP comes up,
      * restarted on next power cycle. */
+#if GYROX_RF_ENABLE
     ble_start();
+#else
+    ESP_LOGW(TAG, "RF is off - BLE skipped (flip GYROX_RF_ENABLE in config.h)");
+#endif
 
-    /* Web UI: hold the boot button ~3 s AFTER power-up. GPIO 9 is a strapping
-     * pin (low at reset = ROM download mode), so it cannot be sampled at
-     * reset; the button task watches it from here on. Drive mode is never
-     * delayed, and the hold may happen at any time after boot. */
+    /* Web UI: hold the button ~3 s AFTER power-up. The PCB button sits on
+     * GPIO 2 (not a strapping pin on the C6, so holding it at reset is
+     * harmless); the button task watches it from here on. Drive mode is
+     * never delayed, and the hold may happen at any time after boot. */
     gpio_set_direction(GPIO_BOOT_BTN, GPIO_MODE_INPUT);
     gpio_set_pull_mode(GPIO_BOOT_BTN, GPIO_PULLUP_ONLY);
     xTaskCreate(button_task, "btn", 4096, NULL, 4, NULL);
-    ESP_LOGI(TAG, "Hold boot button %d s after power-up for the web UI",
+    ESP_LOGI(TAG, "Hold the button %d s after power-up for the web UI",
              (int)(WEB_BTN_HOLD_MS / 1000));
 
     /* Bootloader rollback support: a freshly OTA'd image boots as

@@ -162,7 +162,7 @@
           <div class="tel-item"><div class="tel-label">Best 0-30</div><div class="tel-val" id="g030">--</div><div class="tel-unit">s</div></div>
           <div class="tel-item"><div class="tel-label">Distance</div><div class="tel-val" id="gDist">0</div><div class="tel-unit" id="gDistU">m</div></div>
           <div class="tel-item"><div class="tel-label">Moving</div><div class="tel-val" id="gMov">0:00</div><div class="tel-unit">time</div></div>
-          <div class="tel-item"><div class="tel-label">Runs</div><div class="tel-val" id="gRuns">0</div><div class="tel-unit">count</div></div>
+          <div class="tel-item"><div class="tel-label">Sats</div><div class="tel-val" id="gSats">--</div><div class="tel-unit">visible</div></div>
         </div>
         <div class="row" style="margin-top:10px;">
           <button id="btnGpsRefresh" class="btn-full" style="flex:1; width:auto; text-align:center;">Refresh</button>
@@ -229,16 +229,6 @@
         <label title="When on, gyro assist is OFF at power-up - tap the button or use the app switch to arm it for that run. A power cycle always returns it to off.">Start with gyro off</label>
         <label class="switch sm"><input type="checkbox" id="mBootOff"><span class="sl"></span></label>
       </div>
-
-      <div class="sep">Port (dev)</div>
-      <div class="row">
-        <label>Port pin (GPIO)</label>
-        <span class="ver-line">
-          <input type="text" id="mPortPin" class="num" inputmode="numeric" placeholder="21">
-          <button id="btnSavePin" class="btn-mini">Save</button>
-        </span>
-      </div>
-      <div id="portPinMsg" class="msg"></div>
 
       <div class="sep">Firmware update (OTA)</div>
       <div class="row"><label>Firmware file (.bin)</label><input type="file" id="otaFile" accept=".bin"></div>
@@ -308,8 +298,6 @@ function applyCfg(c){
   el('mApName').textContent = c.device_name ? 'gyroX-' + c.device_name : 'gyroX';
   el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
   el('mGpsUnits').value = String(c.gps_units === undefined ? 1 : c.gps_units);
-  el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
-  curPortPin = c.xtra_pin === undefined ? null : c.xtra_pin;
   el('mBrakeG').value = (c.light_brake_g === undefined ? 30 : c.light_brake_g);
   el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
   applyPortMode();
@@ -361,7 +349,6 @@ function resetHead(){
 
 /* ---------- Port tab ---------- */
 let portHintDone = false;   /* GPS hint retires once the module is seen */
-let curPortPin = null;      /* saved port pin - drives the inline GPIO label */
 const PORT_NAMES = ['Off', 'Lights', 'GPS speed'];
 const PORT_HINTS = {
   0: '',
@@ -374,15 +361,7 @@ function applyPortMode() {
   el('portGps').style.display = m === 2 ? '' : 'none';
   el('portOff').style.display = m === 0 ? '' : 'none';
   el('telSpeed').style.display = m === 2 ? '' : 'none';
-  el('vPortPin').textContent = curPortPin === null ? '' : 'GPIO ' + curPortPin;
   const h = el('portHint');
-  if ((m === 0 || m === 1) && curPortPin === 21) {
-    /* C3 factory pin: it is the console TX, so it can drive Lights only.
-     * Say so BEFORE the user tries to select GPS and bounces off. */
-    h.textContent = 'This port is on GPIO 21 - the factory LED pin, which is also the console TX, so it can drive Lights only. To use GPS: set Advanced → Port pin to 3, 4 or 5, wire the GPS to that pin, then switch the function here.';
-    h.style.display = '';
-    return;
-  }
   h.textContent = PORT_HINTS[m] || '';
   h.style.display = (m === 2 && portHintDone) || !h.textContent ? 'none' : '';
 }
@@ -405,23 +384,6 @@ el('mPortMode').addEventListener('change', async () => {
   }
 });
 el('mGpsUnits').addEventListener('change', async (e) => { await saveAdvField('gps_units', e.target); });
-el('btnSavePin').onclick = async () => {
-  const v = parseInt(el('mPortPin').value, 10);
-  if (isNaN(v)) { el('portPinMsg').textContent = 'Enter a GPIO number (e.g. 21)'; return; }
-  try {
-    const r = await post('/api/config', { xtra_pin: v });
-    if (!r.ok) {
-      const j = await r.json().catch(() => null);
-      throw new Error((j && j.error) || 'rejected');
-    }
-    el('portPinMsg').textContent = 'Port pin set to GPIO ' + v;
-    setTimeout(() => { el('portPinMsg').textContent = ''; }, 2500);
-  } catch (e) {
-    el('portPinMsg').textContent = 'Rejected: ' + e.message;
-    el('portPinMsg').classList.add('err');
-  }
-  loadCfg();
-};
 el('btnGpsRefresh').onclick = () => { loadState(); };
 el('btnGpsReset').onclick = async () => {
   try {
@@ -452,6 +414,8 @@ function loadState(){
     if (Date.now() - swGyroTouched > 1000) el('swGyro').checked = !!s.gyro_on;
     el('status').textContent = (s.rx_valid ? 'RX OK' : 'NO RX!') + '  ·  gyro ' + (s.gyro_ready ? 'OK' : '---') +
                                (s.gyro_on ? '' : '  ·  OFF');
+    /* Port SIG is fixed by the PCB (the label is informational only) */
+    if (s.port_pin !== undefined) el('vPortPin').textContent = 'GPIO ' + s.port_pin;
     if (s.port_mode === 2 && s.gps_speed_x10 !== undefined) {
       const u = s.gps_units;
       const unit = u === 1 ? 'mph' : 'km/h';
@@ -468,7 +432,7 @@ function loadState(){
       el('gDist').textContent = dm >= 1000 ? (dm / 1000).toFixed(2) : dm;
       el('gDistU').textContent = dm >= 1000 ? 'km' : 'm';
       el('gMov').textContent = fmtMoving(s.gps_moving_s);
-      el('gRuns').textContent = s.gps_runs;
+      el('gSats').textContent = s.gps_seen ? String(s.gps_sats || 0) : '--';
       el('gpsStatus').textContent =
         !s.gps_seen ? (s.gps_ready ? 'No response - check wiring' : 'Starting GPS…')
                     : (s.gps_fix ? 'GPS fix · ' + s.gps_sats + ' sats · ' + s.gps_rate_hz + ' Hz'

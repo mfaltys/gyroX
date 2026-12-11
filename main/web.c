@@ -425,7 +425,6 @@ static esp_err_t config_get_handler(httpd_req_t *req)
     cJSON_AddNumberToObject(r, "light_brake_axis", s_cfg.light_brake_axis);
     cJSON_AddNumberToObject(r, "light_brake_g", s_cfg.light_brake_g);
     cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
-    cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
     cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
     cJSON_AddStringToObject(r, "device_name", s_cfg.device_name);
     return json_reply(req, r);
@@ -458,10 +457,10 @@ static esp_err_t config_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    /* Capture the running port config BEFORE the JSON merge mutates s_cfg,
-     * so a rejected pin/mode can be reverted to what was actually running. */
+    /* Capture the running port mode BEFORE the JSON merge mutates s_cfg,
+     * so a rejected mode change can be reverted to what was actually
+     * running. The port pin is compile-time, so only the mode can differ. */
     const int32_t prev_mode = s_cfg.xtra_mode;
-    const int32_t prev_pin = s_cfg.xtra_pin;
     esp_err_t err = config_set_from_json(root);
     cJSON_Delete(root);
     if (err != ESP_OK) {
@@ -472,10 +471,9 @@ static esp_err_t config_post_handler(httpd_req_t *req)
         gyro_apply_sensor_config();
     }
     if (port_apply() != ESP_OK) {
-        /* Rejected pin/mode combination: revert so NVS matches the port
-         * that is still running, and tell the user why. */
+        /* Rejected mode change: revert so NVS matches the port that is
+         * still running, and tell the user why. */
         s_cfg.xtra_mode = prev_mode;
-        s_cfg.xtra_pin = prev_pin;
         config_save();
         port_apply();
         return json_err(req, port_last_error());
@@ -640,6 +638,13 @@ static const uri_map_t s_uris[] = {
 
 void web_start(void)
 {
+#if !GYROX_RF_ENABLE
+    /* Defense in depth: every caller is already guarded, but make the
+     * no-radio build impossible to bring up by accident. */
+    ESP_LOGW(TAG, "web_start ignored - RF is off (GYROX_RF_ENABLE 0)");
+    return;
+#endif
+
     /* BLE and WiFi don't run concurrently on this device: stop BLE before
      * bringing up the softAP. BLE restarts on the next power cycle. */
     ble_stop();

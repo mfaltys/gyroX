@@ -144,7 +144,7 @@ void leds_init(gpio_num_t pin)
         .gpio_num = pin,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = LED_RMT_HZ,
-        .mem_block_symbols = 48,      /* SOC_RMT_MEM_WORDS_PER_CHANNEL on esp32c3 */
+        .mem_block_symbols = 48,      /* SOC_RMT_MEM_WORDS_PER_CHANNEL on esp32c3/c6 */
         .trans_queue_depth = 2,
     };
     if (rmt_new_tx_channel(&tx_cfg, &s_chan) != ESP_OK) {

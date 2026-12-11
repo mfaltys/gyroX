@@ -270,7 +270,6 @@ function setConnectedUI(on) {
   el('btnGpsRefresh').disabled = !on;
   el('btnGpsReset').disabled = !on;
   el('mPortMode').disabled = !on;
-  el('btnSavePin').disabled = !on;
   el('btnRollback').disabled = !on;
   el('btnSaveName').disabled = !on;
   /* The gyro switch only appears once there is something to control. */
@@ -1527,7 +1526,6 @@ function applyCfg(c) {
   }
   renderZones();
   el('mPortMode').value = String(c.xtra_mode === undefined ? 1 : c.xtra_mode);
-  el('mPortPin').value = (c.xtra_pin === undefined ? '' : String(c.xtra_pin));
   el('mBrakeG').value = (c.light_brake_g === undefined ? 30 : c.light_brake_g);
   el('vBrakeG').textContent = (Number(el('mBrakeG').value) / 100).toFixed(2);
   if (c.wchunk) bleWriteChunk = Math.max(20, Math.min(Number(c.wchunk), 460));
@@ -2295,13 +2293,6 @@ function applyPortState(s) {
     }
   }
   const h = el('portHint');
-  if ((m === 0 || m === 1) && Number(s.port_pin) === 21) {
-    /* C3 factory pin: it is the console TX, so it can drive Lights only.
-     * Say so BEFORE the user tries to select GPS and bounces off. */
-    h.textContent = 'This port is on GPIO 21 - the factory LED pin, which is also the console TX, so it can drive Lights only. To use GPS: set Advanced → Port pin to 3, 4 or 5, wire the GPS to that pin, then switch the function here.';
-    h.style.display = '';
-    return;
-  }
   h.textContent = m === 1 ? 'Lights mode - the LED rail lives on the port SIG pin (5 V + GND from the header).' : '';
   h.style.display = m === 1 ? '' : 'none';
 
@@ -2318,7 +2309,7 @@ function applyPortState(s) {
     el('gDist').textContent = dm >= 1000 ? (dm / 1000).toFixed(2) : dm;
     el('gDistU').textContent = dm >= 1000 ? 'km' : 'm';
     el('gMov').textContent = fmtMoving(s.gps_moving_s);
-    el('gRuns').textContent = s.gps_runs;
+    el('gSats').textContent = s.gps_seen ? String(s.gps_sats || 0) : '--';
     el('gpsStatus').textContent =
       !s.gps_seen ? (s.gps_ready ? 'No response - check wiring' : 'Starting GPS…')
                   : (s.gps_fix ? 'GPS fix · ' + s.gps_sats + ' sats · ' + s.gps_rate_hz + ' Hz'
@@ -2373,22 +2364,6 @@ el('mPortMode').addEventListener('change', async () => {
     loadCfg();   /* restore the select to what actually runs */
   }
   try { await refreshState(); } catch (_) { /* panel syncs on next snapshot */ }
-});
-el('btnSavePin').addEventListener('click', async () => {
-  const v = parseInt(el('mPortPin').value, 10);
-  if (isNaN(v)) { el('portPinMsg').textContent = 'Enter a GPIO number (e.g. 21)'; return; }
-  try {
-    const r = await sendCommand({ cmd: 'set_config', xtra_pin: v });
-    if (!r.ok) throw new Error(r.error || 'rejected');
-    el('portPinMsg').textContent = 'Port pin set to GPIO ' + v;
-    setTimeout(() => { el('portPinMsg').textContent = ''; }, 2500);
-    log('Port pin set to GPIO ' + v, 'ok');
-  } catch (e) {
-    log('Rejected: ' + e.message, 'err');
-    el('portPinMsg').textContent = 'Rejected: ' + e.message;
-    loadCfg();
-  }
-  try { await refreshState(); } catch (_) {}
 });
 el('btnOta').addEventListener('click', otaUpload);
 el('btnFlashVersion').addEventListener('click', otaUpload);

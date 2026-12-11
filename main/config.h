@@ -5,29 +5,43 @@
 #include <cJSON.h>
 
 /*
- * gyroX - RC car gyro (Seeed XIAO ESP32C3 + MPU-6050)
+ * gyroX - RC car gyro (custom carrier PCB on ESP32-C6-MINI-1U-H4 + BMI323)
  *
- * The GPIO pins below are the suggested defaults (see README.md wiring), matched to
- * the XIAO silkscreen. Tuning values are stored in NVS and editable over the web UI;
- * GPIO assignments are compile-time and changed here.
+ * GPIO assignments are compile-time and match the carrier PCB routing (see
+ * port_implementation.md section 2) - they are changed here. Tuning values
+ * are stored in NVS and editable over the web UI.
  */
 
 /* -------------------------- GPIOs -------------------------- */
-/* Mapped to the XIAO ESP32C3 silkscreen labels (see README wiring table):
- *   D0=GPIO2  D1=GPIO3  D2=GPIO4  D3=GPIO5  D4=GPIO6  D5=GPIO7
- *   D6=GPIO21 D7=GPIO20 D8=GPIO8  D9=GPIO9(BOOT BTN)  D10=GPIO10
- */
-#define GPIO_PWM_IN      GPIO_NUM_10   /* XIAO D10 - steering channel from ELRS PWM receiver */
-#define GPIO_SERVO_OUT   GPIO_NUM_8    /* XIAO D8  - signal to steering servo                */
-#define GPIO_I2C_SDA     GPIO_NUM_7    /* XIAO D5  - MPU-6050 SDA                            */
-#define GPIO_I2C_SCL     GPIO_NUM_6    /* XIAO D4  - MPU-6050 SCL                            */
-#define GPIO_BOOT_BTN    GPIO_NUM_9    /* XIAO boot button (D9) - hold 3 s after boot for web UI */
-#define GPIO_LED_DATA    GPIO_NUM_21   /* XIAO D6  - WS2812B data (3-LED rail), non-strap pin */
+/* Custom carrier PCB (ESP32-C6-MINI-1U-H4 module). Reserved on this board and
+ * therefore unused: 8/9/15 (strapping), 12/13 (native USB-JTAG - no USB wired),
+ * 16/17 (UART0 - flashing/console through the external auto-reset flasher),
+ * 24-30 (in-package flash), 9 (flash strap, driven by the flasher). */
+#define GPIO_PWM_IN      GPIO_NUM_0    /* steering channel from ELRS PWM receiver      */
+#define GPIO_SERVO_OUT   GPIO_NUM_1    /* signal to steering servo                     */
+#define GPIO_BOOT_BTN    GPIO_NUM_2    /* PCB pushbutton (active low, internal pull-up):
+                                        * tap = gyro off/on, hold 3 s = web UI AP. GPIO2
+                                        * is NOT a strapping pin on the C6, so holding
+                                        * it at power-up is harmless. */
+#define GPIO_PORT_SIG    GPIO_NUM_18   /* XTRA CH SIG - the only spare IO on the board:
+                                        * WS2812B data in Lights mode, GPS UART in GPS mode */
 
-/* --------------------- MPU-6050 (I2C) --------------------- */
-#define MPU6050_ADDR      0x68         /* AD0 tied to GND (0x69 if AD0 -> VCC)      */
-#define MPU6050_I2C_PORT  I2C_NUM_0
-#define MPU6050_I2C_HZ    100000       /* 100 kHz - reliable with weak pull-ups     */
+/* ---------------------- BMI323 (SPI) ---------------------- */
+#define GPIO_GYRO_SCK    GPIO_NUM_4    /* BMI323 SCK (wired-JTAG MTMS - JTAG unused here) */
+#define GPIO_GYRO_MOSI   GPIO_NUM_5    /* BMI323 SDI (MCU MOSI)                           */
+#define GPIO_GYRO_MISO   GPIO_NUM_6    /* BMI323 SDO (MCU MISO)                           */
+#define GPIO_GYRO_CS     GPIO_NUM_7    /* BMI323 CSB                                      */
+#define GPIO_GYRO_INT1   GPIO_NUM_3    /* BMI323 INT1 (wired, unused - the driver polls)  */
+
+/* ---------------------- Build options ---------------------- */
+/* Master RF switch: 0 compiles out ALL radio use - BLE and the button-
+ * triggered web UI AP stay down, the PHY never initializes, nothing ever
+ * transmits (bench bring-up without an antenna fitted to the module's
+ * u.FL connector). 1 = normal operation (BLE config/OTA + web UI).
+ * Compile-time on purpose: with RF off there is no radio left to reach a
+ * runtime setting, so flipping this back always goes through a reflash
+ * (build.bat flash -p COMx over UART0). */
+#define GYROX_RF_ENABLE  1
 
 /* --------------------------- NVS -------------------------- */
 #define NVS_NAMESPACE     "gyrox"
@@ -119,7 +133,8 @@ typedef struct {
 #define PORT_MODE_THROTTLE  3   /* reserved */
 
 #define DEF_XTRA_MODE   PORT_MODE_LIGHTS  /* feature parity: LEDs as today */
-#define DEF_XTRA_PIN    GPIO_LED_DATA     /* C3: the factory LED pin (D6)  */
+/* The port pin is compile-time (GPIO_PORT_SIG): every carrier PCB routes XTRA CH
+ * to GPIO18, so the dev-bench-era runtime pin setting is gone. */
 #define DEF_GPS_UNITS   1                 /* 0 = km/h, 1 = mph             */
 
 /* GPS run-history ring: 20 runs x 6 bytes, one NVS blob */
@@ -154,7 +169,6 @@ typedef struct {
 #define CFG_LIGHT_BRAKE_G    "light_brk_g"    /* int32  trigger, g x100 (set by calib)  */
 #define CFG_DEVICE_NAME      "dev_name"       /* string, max 20 chars (BLE + AP name)   */
 #define CFG_XTRA_MODE        "xtra_mode"      /* int32  PORT_MODE_x                     */
-#define CFG_XTRA_PIN         "xtra_pin"       /* int32  port GPIO (dev-only setting)    */
 #define CFG_GPS_UNITS        "gps_units"      /* int32  0 km/h, 1 mph                   */
 /* Session stats below are owned by gps.c (RAM live, NVS flushed by gps.c -
  * deliberately NOT part of config_save() so stats don't rewrite on every Save). */
@@ -208,7 +222,6 @@ typedef struct {
     int32_t light_brake_axis;/* 0=+X 1=-X 2=+Y 3=-Y 4=+Z 5=-Z (set by calib) */
     int32_t light_brake_g;   /* decel trigger, g x100 */
     int32_t xtra_mode;       /* port function: PORT_MODE_x            */
-    int32_t xtra_pin;        /* port GPIO (temporary dev setting)     */
     int32_t gps_units;       /* 0 = km/h, 1 = mph                     */
     /* GPS session stats - written by gps.c, read by the web/BLE state view */
     int32_t gps_max_spd;     /* top speed, km/h x10                   */

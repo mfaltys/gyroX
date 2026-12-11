@@ -17,7 +17,7 @@ const TARGETS = {
   gyrox: {
     name: 'gyroX',
     label: 'gyroX · RC car gyro',
-    chipFamily: 'ESP32-C3',
+    chipFamily: 'ESP32-C6',
     s3prefix: 'gyrox',
     app: 'gyroX.bin',
   },

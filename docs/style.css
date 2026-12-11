@@ -116,7 +116,6 @@ input:checked + .sl:after { transform: translateX(20px); }
 @media (max-width: 480px) { .tel-grid { grid-template-columns: repeat(2, 1fr); } }
 .hint { font-size: 12px; color: var(--muted); background: #101c2b; border: 1px dashed var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 input[type=text].num { flex: none; max-width: 90px; text-align: right; }
-#portPinMsg:empty { min-height: 0; margin: 2px 0; }
 
 /* ---------- profile prominence (Drive page) ---------- */
 .profile-row { background: #162438; border: 1px solid var(--border); }

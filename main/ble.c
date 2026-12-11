@@ -1,4 +1,4 @@
-/* gyroX - BLE configuration + OTA over NimBLE (ESP-IDF 6.0.1, ESP32-C3)
+/* gyroX - BLE configuration + OTA over NimBLE (ESP-IDF 6.0.1, ESP32-C6)
  *
  * GATT service: 0000A100-0000-1000-8000-00805F9B34FB
  *
@@ -350,7 +350,6 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                 cJSON_AddNumberToObject(r, "light_brake_axis", s_cfg.light_brake_axis);
                 cJSON_AddNumberToObject(r, "light_brake_g", s_cfg.light_brake_g);
                 cJSON_AddNumberToObject(r, "xtra_mode", s_cfg.xtra_mode);
-                cJSON_AddNumberToObject(r, "xtra_pin", s_cfg.xtra_pin);
                 cJSON_AddNumberToObject(r, "gps_units", s_cfg.gps_units);
                 cJSON_AddStringToObject(r, "device_name", s_cfg.device_name);
                 char *json = cJSON_PrintUnformatted(r);
@@ -364,7 +363,6 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
 
             if (strcmp(cmd_s, "set_config") == 0) {
                 const int32_t prev_mode = s_cfg.xtra_mode;
-                const int32_t prev_pin = s_cfg.xtra_pin;
                 esp_err_t err = config_set_from_json(root);
                 cJSON_Delete(root);
                 if (err == ESP_OK) {
@@ -372,10 +370,9 @@ static int chr_access_cb(uint16_t conn_handle, uint16_t attr_handle,
                         gyro_apply_sensor_config();
                     }
                     if (port_apply() != ESP_OK) {
-                        /* Rejected pin/mode: revert so NVS matches the port
+                        /* Rejected mode: revert so NVS matches the port
                          * that is still running, and say why. */
                         s_cfg.xtra_mode = prev_mode;
-                        s_cfg.xtra_pin = prev_pin;
                         config_save();
                         port_apply();
                         char resp[160];

@@ -10,7 +10,7 @@ static int32_t s_value = 0;
 
 esp_err_t servo_init(void)
 {
-    /* LEDC timer: 14-bit resolution at 50 Hz (ESP32-C3 supports up to 14 bits) */
+    /* LEDC timer: 14-bit resolution at 50 Hz (fits the C3/C6 LEDC clock tree) */
     ledc_timer_config_t timer = {
         .speed_mode = SERVO_LEDC_MODE,
         .duty_resolution = LEDC_TIMER_14_BIT,

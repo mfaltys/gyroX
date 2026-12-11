@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-#  gyroX build script (ESP32-C3) - Git Bash version
+#  gyroX build script (ESP32-C6) - Git Bash version
 #
 #  Usage:   ./build.sh               -> idf.py build
 #           ./build.sh flash -p COMx -> flash

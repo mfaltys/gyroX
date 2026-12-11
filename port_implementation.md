@@ -60,16 +60,16 @@ Lights mode): existing users see only a renamed tab. The `xtra_pin` setting exis
 because multiple C6 PCB revisions route XTRA CH to different GPIOs; it is temporary and gets
 removed (frozen per-revision) at production.
 
-> C6 PCB pin map recorded 2026-12-02 from the board design (PCBs in the mail). Pin defs and the
-> build target get committed when the boards arrive - until then the C3 target and its pins are
-> untouched. Notes: GPIO0/1 are ordinary C6 GPIOs (LP-capable, ADC-capable - unused here), and the
-> C6 strapping pins are 8/9/15, so IO0/IO1/IO2 carry no boot-mode risk; holding the button at
-> power-up is harmless on this board (unlike the C3, GPIO2 is not a strap pin). The gyro swap
-> (MPU-6050/I2C -> BMI323/SPI) touches only the C6 target's `gyro.c`; the C3 build keeps the
-> MPU-6050, and the `gyro.h` API (init/calibrate/heading/accel snapshot) is the seam both drivers
-> implement, keeping the max-G path in this spec driver-agnostic. With no onboard USB, console
-> and flashing both ride UART0 through the flasher; OTA (BLE + AP web) remains the day-to-day
-> update path.
+> **C6 PCB pin map recorded 2026-12-02 from the board design; committed when the
+> boards arrived (2026-12-08).** The C3 target has been retired (all dev boards
+> scrapped): the build is now esp32c6-only, the pin defs above are the compile-time
+> defaults in `config.h`, the BMI323/SPI gyro driver replaced the MPU-6050, and the
+> `xtra_pin` runtime setting was removed (the port pin is frozen at GPIO18).
+> Notes: GPIO0/1 are ordinary C6 GPIOs (LP-capable, ADC-capable - unused here), and the
+> C6 strapping pins are 8/9/15, so IO0/IO1/IO2 carry no boot-mode risk; holding the
+> button at power-up is harmless on this board (unlike the C3, GPIO2 is not a strap pin).
+> With no onboard USB, console and flashing both ride UART0 through the flasher; OTA
+> (BLE + AP web) remains the day-to-day update path.
 
 ### 2.2 ESP32-C6-MINI-1U-H4 pin facts (verified)
 
@@ -436,9 +436,9 @@ CASIC command reference).
   stack. Both targets have ample headroom (C3 ~400 KB SRAM, C6 512 KB; 2 MB OTA slots).
 - No impact on the drive path: the mixer, PWM decoder, and servo are untouched; GPS mode adds a
   read-only telemetry task and an accel sample feed into the existing 100 Hz loop.
-- C6 migration (when the PCB lands): `sdkconfig` target `esp32c6`, per-target pin lists in
-  `config.h`, one more build-script flavor. Nothing in this spec changes - `xtra_pin` even
-  absorbs the revision-to-revision pin differences in the meantime.
+- C6 migration (PCB landed 2026-12-08): `sdkconfig` target `esp32c6`, compile-time
+  pin defs in `config.h`, BMI323 driver in `gyro.c`, `xtra_pin` setting removed.
+  Done - no build-script flavor needed (the single gyroX target is C6-only).
 
 ## 9. Testing and validation
 
@@ -483,7 +483,8 @@ CASIC command reference).
 - `$PCAS03` sentence trimming (bandwidth headroom), `$PCAS04` GLONASS for other regions.
 - Two-pin GPS wiring if a future revision provides a second IO (drop the resistor bridge).
 - VBAT backup mod / A-GNSS to cut the per-pack cold start.
-- Remove the `Port pin` setting at production: freeze per-revision defaults in `config.h`.
+- ~~Remove the `Port pin` setting at production~~ **done 2026-12-08** - the port pin is
+  compile-time (`GPIO_PORT_SIG` = GPIO18) and the Advanced "Port pin" row is gone.
 
 ## 11. Summary of files to create / modify
 
